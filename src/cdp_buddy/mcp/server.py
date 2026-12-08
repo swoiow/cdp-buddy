@@ -16,6 +16,7 @@ from mcp.types import ToolAnnotations
 from cdp_buddy.cdp import CDPDiscovery, CDPError, CDPWebSocketClient
 from cdp_buddy.core.cookies import CookieManager
 from cdp_buddy.core.dom_query import DomQueryEngine
+from cdp_buddy.core.observe import ObservationCenter
 from cdp_buddy.core.page import PageDriver
 from cdp_buddy.core.tabs import TabManager
 
@@ -98,8 +99,7 @@ class CDPBrowserSession:
         self.client: CDPWebSocketClient | None = None
         self.tabs: TabManager | None = None
         self.cookies: CookieManager | None = None
-        self.dom = DomQueryEngine()
-        self.page = PageDriver(self.tabs)
+        self.observe: ObservationCenter | None = None
         self.event_log = TabEventLog()
 
     async def connect(self) -> dict[str, Any]:
@@ -111,6 +111,8 @@ class CDPBrowserSession:
         await self.client.connect()
         self.tabs = TabManager(self.client)
         self.cookies = CookieManager(self.client)
+        self.observe = ObservationCenter(self.tabs)
+        self.dom = DomQueryEngine()
         self.page = PageDriver(self.tabs)
         self.tabs.on_event(self._record_tab_event)
         await self.tabs.start()
@@ -119,12 +121,15 @@ class CDPBrowserSession:
     async def stop(self) -> None:
         """Stop routing and close the browser WebSocket."""
         if self.tabs is not None:
+            if self.observe is not None:
+                await self.observe.stop()
             await self.tabs.stop()
             self.tabs = None
         if self.client is not None:
             await self.client.close()
             self.client = None
         self.cookies = None
+        self.observe = None
 
     def require_tabs(self) -> TabManager:
         """Return the active tab manager."""
@@ -144,6 +149,12 @@ class CDPBrowserSession:
             raise CDPError("browser session is not started")
         return self.page
 
+    def require_observe(self) -> ObservationCenter:
+        """Return the active observation center."""
+        if self.observe is None:
+            raise CDPError("browser session is not started")
+        return self.observe
+
     def require_client(self) -> CDPWebSocketClient:
         """Return the active browser WebSocket client."""
         if self.client is None:
@@ -159,10 +170,17 @@ def _json(value: Any) -> dict[str, Any]:
     return json.loads(json.dumps(value, default=_serialize_dataclass))
 
 
+def _snake_to_camel(value: str) -> str:
+    head, *tail = value.split("_")
+    return head + "".join(part.title() for part in tail)
+
+
 def _serialize_dataclass(value: Any) -> dict[str, Any] | list[Any] | None:
     if hasattr(value, "__dataclass_fields__"):
         return {
-            name: getattr(value, name) for name in value.__dataclass_fields__ if name != "metadata"
+            _snake_to_camel(name): getattr(value, name)
+            for name in value.__dataclass_fields__
+            if name != "metadata"
         }
     if isinstance(value, (list, tuple)):
         return list(value)
@@ -258,6 +276,66 @@ def create_mcp_server(session: CDPBrowserSession) -> MCPServer:
             }
             for event in events
         ]
+
+    @server.tool(
+        name="observe_tab",
+        description=(
+            "Start observing one tab by target id. Attaches the tab when needed and "
+            "enables only requested domains (network, page, runtime)."
+        ),
+        annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=True),
+    )
+    async def observe_tab(
+        target_id: str,
+        domains: list[str],
+    ) -> dict[str, Any]:
+        return _json(await session.require_observe().observe_tab(target_id, domains))
+
+    @server.tool(
+        name="stop_observing_tab",
+        description=(
+            "Stop observing requested domains for one tab. Detaching the tab is not "
+            "performed implicitly; only domains enabled by observe_tab are disabled."
+        ),
+        annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False),
+    )
+    async def stop_observing_tab(
+        target_id: str,
+        domains: list[str] | None = None,
+    ) -> dict[str, Any]:
+        return _json(await session.require_observe().stop_observing_tab(target_id, domains))
+
+    @server.tool(
+        name="list_network_requests",
+        description=(
+            "Read one tab's aggregated Network.* lifecycle events as bounded request "
+            "summaries. The tab must be observed with the network domain."
+        ),
+        annotations=ToolAnnotations(read_only_hint=True),
+    )
+    async def list_network_requests(
+        target_id: str,
+        since_seq: int = 0,
+        url_contains: str | None = None,
+        method: str | None = None,
+        status: int | None = None,
+        resource_type: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        page = session.require_observe().list_network_requests(
+            target_id,
+            since_seq=since_seq,
+            url_contains=url_contains,
+            method=method,
+            status=status,
+            resource_type=resource_type,
+            limit=limit,
+        )
+        return {
+            "requests": [_json(request) for request in page.requests],
+            "totalMatching": page.total_matching,
+            "nextSinceSeq": page.next_since_seq,
+        }
 
     @server.tool(
         name="query_dom",

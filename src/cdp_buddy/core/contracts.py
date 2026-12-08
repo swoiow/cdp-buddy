@@ -43,6 +43,50 @@ class TabEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class ObservationSession:
+    """Semantic observation state for one attached tab.
+
+    Domains are capability names, not raw CDP domain names. The observation
+    center owns the mapping and never exposes enable/disable commands.
+    """
+
+    target_id: str
+    session_id: str
+    domains: tuple[str, ...]
+    created_at: float
+
+
+@dataclass(frozen=True, slots=True)
+class ObservationCommandResult:
+    """Result of starting or stopping semantic observation."""
+
+    target_id: str
+    domains: tuple[str, ...]
+    action: str
+    success: bool
+
+
+@dataclass(frozen=True, slots=True)
+class NetworkRequestSummary:
+    """Bounded, request-level projection of Network.* lifecycle events."""
+
+    request_id: str
+    target_id: str
+    first_seq: int
+    last_seq: int
+    url: str
+    method: str
+    status: int | None = None
+    resource_type: str | None = None
+    from_cache: bool = False
+    encoded_data_length: int | None = None
+    decoded_data_length: int | None = None
+    failed: bool = False
+    blocked: bool = False
+    canceled: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class CookieMetadata:
     """Non-sensitive representation of a browser cookie."""
 
@@ -114,3 +158,12 @@ class DomQueryResult:
     title: str | None
     nodes: tuple[DomQueryNode, ...]
     total_matches: int
+
+
+@dataclass(frozen=True, slots=True)
+class NetworkRequestPage:
+    """One bounded page of aggregated network requests."""
+
+    requests: tuple[NetworkRequestSummary, ...]
+    total_matching: int
+    next_since_seq: int | None
