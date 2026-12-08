@@ -1,0 +1,63 @@
+# ===== 基础设置 =====
+target-version = "py313"
+line-length = 100
+indent-width = 4
+
+exclude = [
+    ".git", ".venv", ".mypy_cache", ".ruff_cache", "__pycache__",
+    "node_modules", "build", "dist", "*.egg-info",
+]
+
+# ===== Lint 规则选择 =====
+[lint]
+select = [
+    "E", # pycodestyle errors
+    "W", # pycodestyle warnings
+    "F", # Pyflakes（未定义名、未使用导入等语法级问题）
+    "I", # isort（导入排序）
+    "N", # pep8-naming
+    "UP", # pyupgrade（现代化语法）
+    "B", # flake8-bugbear（常见 bug 模式）
+    "C4", # flake8-comprehensions
+    "SIM", # flake8-simplify
+]
+
+ignore = [
+    "E501", # 行宽交给 formatter，避免与 ruff format 冲突
+    "B008", # FastAPI 等框架中 Depends(...) 作为默认值是约定用法
+    "B904", # 部分场景下不强制 raise ... from
+    "UP007", # 某些团队偏好显式 Union 而非 X | Y
+]
+
+# 明确哪些规则不自动修复，防止 --fix 改坏业务代码
+unfixable = ["F401"]   # 未使用导入可能在 __init__.py 或模型注册中承担副作用
+
+# ===== 按文件/目录豁免 =====
+[lint.per-file-ignores]
+"__init__.py" = ["F401", "E402"]
+"**/models/**" = ["F401"]
+"**/conftest.py" = ["F401"]
+"tests/**/*.py" = ["S101", "PLR2004", "E402"]
+"scripts/**/*.py" = ["T20"]
+"**/*.py" = ["N806", "E741", "B007", "SIM108"]
+
+# ===== 导入排序 =====
+[lint.isort]
+known-first-party = ["cdp_buddy"]
+section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]
+lines-after-imports = 2
+order-by-type = true
+case-sensitive = true
+
+# ===== 格式化器 =====
+[format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+skip-magic-trailing-comma = false
+docstring-code-format = true
+docstring-code-line-length = 88
+
+[lint.pydocstyle]
+# 核心：将文档字符串规范设置为 Google 风格
+convention = "google"
