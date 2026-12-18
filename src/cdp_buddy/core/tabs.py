@@ -148,7 +148,10 @@ class TabManager:
         return TabCommandResult(target_id=target_id, success=True, session_id=session_id)
 
     async def send_to_tab(
-        self, session_id: str, method: str, params: dict[str, Any] | None = None
+        self,
+        session_id: str,
+        method: str,
+        params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Send a command to one attached tab session."""
         target_id = self.targets_by_session.get(session_id)

@@ -160,8 +160,7 @@ class _NetworkAggregator:
         summaries = [
             item
             for item in self.requests.values()
-            if (target_id is None or item.target_id == target_id)
-            and item.last_seq > since_seq
+            if (target_id is None or item.target_id == target_id) and item.last_seq > since_seq
         ]
         if url_contains:
             needle = url_contains.lower()
@@ -247,14 +246,12 @@ class ObservationCenter:
             await self.tabs.send_to_tab(session_id, enable_method, {})
 
         new_domains = tuple(
-            domain
-            for domain in normalized
-            if session is None or domain not in session.domains
+            domain for domain in normalized if session is None or domain not in session.domains
         )
         self.sessions[target_id] = ObservationSession(
             target_id=target_id,
             session_id=session_id,
-            domains=tuple(sorted(set((*session.domains, *normalized)))) if session else normalized,
+            domains=tuple(sorted({*session.domains, *normalized})) if session else normalized,
             created_at=session.created_at if session else self.clock(),
         )
         return ObservationCommandResult(

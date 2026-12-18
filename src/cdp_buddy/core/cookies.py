@@ -79,7 +79,10 @@ class CookieManager:
         return records
 
     async def set_cookies(
-        self, cookies: Sequence[Mapping[str, Any]], *, browser_context_id: str | None = None
+        self,
+        cookies: Sequence[Mapping[str, Any]],
+        *,
+        browser_context_id: str | None = None,
     ) -> CookieMutationResult:
         """Set validated cookies in one Storage.setCookies operation."""
         if not cookies:

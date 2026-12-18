@@ -33,6 +33,29 @@ class TabCommandResult:
 
 
 @dataclass(frozen=True, slots=True)
+class ChromeCandidate:
+    """One locally discovered Chrome-compatible executable candidate."""
+
+    path: str
+    source: str
+    executable: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ChromeDiscoveryResult:
+    """Result of local Chrome discovery.
+
+    The suggested profile directory is advisory only. Creating the directory
+    and starting Chrome remain explicit launch-time actions.
+    """
+
+    platform: str
+    candidates: tuple[ChromeCandidate, ...]
+    selected: str | None
+    suggested_profile_dir: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class TabEvent:
     """A protocol event attributed to one attached tab."""
 
@@ -161,9 +184,176 @@ class DomQueryResult:
 
 
 @dataclass(frozen=True, slots=True)
+class DomSearchNode:
+    """One bounded node projection from a native selector search."""
+
+    index: int
+    tag_name: str = ""
+    id: str = ""
+    class_name: str = ""
+    text: str = ""
+    href: str = ""
+    type: str = ""
+    value: str = ""
+    name: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class DomSearchError:
+    """Structured failure for one DOM selector search stage."""
+
+    stage: str
+    message: str
+    exception_type: str | None = None
+    cdp_code: int | None = None
+    cdp_data: Any | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DomSearchResult:
+    """A bounded CSS/XPath selector search result.
+
+    The search executes in the page via document.querySelectorAll or
+    document.evaluate. Chrome remains the DOM truth source; this DTO never
+    exposes a second parsed DOM tree.
+    """
+
+    selector: str
+    engine: str
+    nodes: tuple[DomSearchNode, ...] = ()
+    total_matches: int = 0
+    error: DomSearchError | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DomLink:
+    """A link extracted from a DOM snapshot."""
+
+    node_index: int
+    href: str
+    text: str | None = None
+    clickable: bool = False
+    target: str | None = None
+    rel: str | None = None
+    document_url: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class DomForm:
+    """A form extracted from a DOM snapshot."""
+
+    node_index: int
+    action: str | None
+    method: str
+    fields: tuple[DomFormField, ...] = ()
+    document_url: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class DomFormField:
+    """A form control extracted from a DOM snapshot."""
+
+    node_index: int
+    name: str | None
+    field_type: str
+    value: str | None = None
+    required: bool = False
+    disabled: bool = False
+    label: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DomTextSummary:
+    """A bounded textual view of one snapshot document."""
+
+    document_url: str
+    title: str | None
+    text: str
+    total_text_length: int
+
+
+@dataclass(frozen=True, slots=True)
+class AccessibilityNode:
+    """A bounded semantic node from the accessibility tree."""
+
+    node_id: str
+    role: str
+    name: str | None = None
+    value: str | None = None
+    description: str | None = None
+    clickable: bool = False
+    focusable: bool = False
+    children: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class AccessibilityTreeResult:
+    """A bounded accessibility-tree view for one document."""
+
+    document_url: str
+    nodes: tuple[AccessibilityNode, ...]
+    total_nodes: int
+
+
+@dataclass(frozen=True, slots=True)
+class DomSemanticResult:
+    """A bounded semantic view over one or more snapshot documents."""
+
+    items: tuple[Any, ...]
+    total_matches: int
+    document_urls: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class NetworkRequestPage:
     """One bounded page of aggregated network requests."""
 
     requests: tuple[NetworkRequestSummary, ...]
     total_matching: int
     next_since_seq: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptEvaluationResult:
+    """Result of one JavaScript evaluation.
+
+    `error` is a bounded exception summary. It deliberately does not expose
+    raw Runtime.ExceptionDetails or remote-object payloads.
+    """
+
+    value: Any = None
+    error: ScriptExceptionSummary | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptExceptionSummary:
+    """Bounded summary of a Runtime.evaluate exception."""
+
+    message: str
+    exception_type: str | None = None
+    line_number: int | None = None
+    column_number: int | None = None
+    url: str | None = None
+    stack_frames: tuple[ScriptStackFrame, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptStackFrame:
+    """One bounded stack frame from a JavaScript exception."""
+
+    function_name: str
+    url: str
+    line_number: int
+    column_number: int
+
+
+@dataclass(frozen=True, slots=True)
+class SelectorWaitResult:
+    """Result of a bounded CSS/XPath selector wait."""
+
+    found: bool
+    selector: str
+    engine: str
+    match_count: int
+    timed_out: bool = False
+    error: DomSearchError | None = None

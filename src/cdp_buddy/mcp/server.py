@@ -14,6 +14,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 from cdp_buddy.cdp import CDPDiscovery, CDPError, CDPWebSocketClient
+from cdp_buddy.core.chrome_discovery import ChromeDiscovery
 from cdp_buddy.core.cookies import CookieManager
 from cdp_buddy.core.dom_query import DomQueryEngine
 from cdp_buddy.core.observe import ObservationCenter
@@ -197,6 +198,21 @@ def create_mcp_server(session: CDPBrowserSession) -> MCPServer:
     )
 
     @server.tool(
+        name="find_chrome",
+        description=(
+            "Find local Chrome-compatible executable candidates without starting a process. "
+            "Returns a suggested profile directory; creation is deferred to an explicit "
+            "launch action. When the user asks where to place the profile, ask for a path "
+            "only when they want a custom location. Otherwise default to "
+            "~/.cdp-buddy-profile, or .cdp-buddy-profile under the current project when the "
+            "home directory is not writable."
+        ),
+        annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True),
+    )
+    async def find_chrome() -> dict[str, Any]:
+        return _json(ChromeDiscovery().discover())
+
+    @server.tool(
         name="browser_status",
         description="Return whether the MCP server is connected to Chrome.",
     )
@@ -373,6 +389,145 @@ def create_mcp_server(session: CDPBrowserSession) -> MCPServer:
         ]
 
     @server.tool(
+        name="search_dom",
+        description=(
+            "Search the live DOM of one attached tab with a CSS selector or XPath "
+            "expression. Chrome evaluates the query directly; output is bounded and "
+            "failures return a structured error summary."
+        ),
+        annotations=ToolAnnotations(read_only_hint=True),
+    )
+    async def search_dom(
+        session_id: str,
+        selector: str,
+        query_type: str = "css",
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        return _json(
+            await session.require_page().search_dom(
+                session_id,
+                selector,
+                query_type=query_type,
+                limit=limit,
+            )
+        )
+
+    @server.tool(
+        name="list_links",
+        description=(
+            "Capture a fresh DOM snapshot in one attached tab and return a bounded "
+            "list of links. Results reflect the snapshot moment only."
+        ),
+        annotations=ToolAnnotations(read_only_hint=True),
+    )
+    async def list_links(
+        session_id: str,
+        contains: str | None = None,
+        document_url: str | None = None,
+    ) -> dict[str, Any]:
+        tabs = session.require_tabs()
+        snapshot = await tabs.send_to_tab(
+            session_id,
+            "DOMSnapshot.captureSnapshot",
+            session.dom.capture_params(),
+        )
+        indexes = session.dom.resolve_snapshot(snapshot)
+        result = session.dom.list_links(
+            indexes,
+            contains=contains,
+            document_url=document_url,
+        )
+        return _json(result)
+
+    @server.tool(
+        name="list_forms",
+        description=(
+            "Capture a fresh DOM snapshot in one attached tab and return a bounded "
+            "list of forms and controls. Results reflect the snapshot moment only."
+        ),
+        annotations=ToolAnnotations(read_only_hint=True),
+    )
+    async def list_forms(
+        session_id: str,
+        document_url: str | None = None,
+    ) -> dict[str, Any]:
+        tabs = session.require_tabs()
+        snapshot = await tabs.send_to_tab(
+            session_id,
+            "DOMSnapshot.captureSnapshot",
+            session.dom.capture_params(),
+        )
+        indexes = session.dom.resolve_snapshot(snapshot)
+        result = session.dom.list_forms(indexes, document_url=document_url)
+        return _json(result)
+
+    @server.tool(
+        name="extract_text_summary",
+        description=(
+            "Capture a fresh DOM snapshot in one attached tab and return bounded "
+            "document text summaries. This is not article extraction."
+        ),
+        annotations=ToolAnnotations(read_only_hint=True),
+    )
+    async def extract_text_summary(
+        session_id: str,
+        document_url: str | None = None,
+        max_length: int | None = None,
+    ) -> list[dict[str, Any]]:
+        tabs = session.require_tabs()
+        snapshot = await tabs.send_to_tab(
+            session_id,
+            "DOMSnapshot.captureSnapshot",
+            session.dom.capture_params(),
+        )
+        indexes = session.dom.resolve_snapshot(snapshot)
+        return [
+            _json(summary)
+            for summary in session.dom.list_text_summary(
+                indexes,
+                document_url=document_url,
+                max_length=max_length,
+            )
+        ]
+
+    @server.tool(
+        name="capture_accessibility_tree",
+        description=(
+            "Capture the full accessibility tree for one attached tab and return a "
+            "depth-bounded semantic view. Results reflect the capture moment only."
+        ),
+        annotations=ToolAnnotations(read_only_hint=True),
+    )
+    async def capture_accessibility_tree(
+        session_id: str,
+        document_url: str | None = None,
+        max_depth: int = 3,
+    ) -> dict[str, Any]:
+        tabs = session.require_tabs()
+        dom_snapshot = await tabs.send_to_tab(
+            session_id,
+            "DOMSnapshot.captureSnapshot",
+            session.dom.capture_params(),
+        )
+        indexes = session.dom.resolve_snapshot(dom_snapshot)
+        selected_url = document_url
+        if selected_url is None and indexes:
+            selected_url = indexes[0].document_url
+        if selected_url is None:
+            raise CDPError("snapshot did not provide a document URL")
+        ax_tree = await tabs.send_to_tab(
+            session_id,
+            "Accessibility.getFullAXTree",
+            {},
+        )
+        result = session.dom.extract_accessibility_tree(
+            ax_tree,
+            document_url=selected_url,
+            max_depth=max_depth,
+        )
+        return _json(result)
+
+    @server.tool(
         name="navigate_tab",
         description="Navigate an attached tab and wait for its document to load.",
         annotations=ToolAnnotations(destructive_hint=False, idempotent_hint=False),
@@ -401,10 +556,12 @@ def create_mcp_server(session: CDPBrowserSession) -> MCPServer:
         expression: str,
         await_promise: bool = True,
     ) -> Any:
-        return await session.require_page().evaluate(
-            session_id,
-            expression,
-            await_promise=await_promise,
+        return _json(
+            await session.require_page().evaluate_script(
+                session_id,
+                expression,
+                await_promise=await_promise,
+            )
         )
 
     @server.tool(
@@ -415,11 +572,38 @@ def create_mcp_server(session: CDPBrowserSession) -> MCPServer:
         session_id: str,
         expression: str,
         timeout: float = 10.0,
+        poll_interval: float | None = None,
     ) -> Any:
         return await session.require_page().wait_for_expression(
             session_id,
             expression,
             timeout=timeout,
+            poll_interval=poll_interval,
+        )
+
+    @server.tool(
+        name="wait_for_selector",
+        description=(
+            "Poll one attached tab until a CSS selector or XPath expression "
+            "matches the live DOM. Timeout returns found=false and timedOut=true."
+        ),
+        annotations=ToolAnnotations(read_only_hint=True),
+    )
+    async def wait_for_selector(
+        session_id: str,
+        selector: str,
+        query_type: str = "css",
+        timeout: float = 10.0,
+        poll_interval: float | None = None,
+    ) -> dict[str, Any]:
+        return _json(
+            await session.require_page().wait_for_selector(
+                session_id,
+                selector,
+                query_type=query_type,
+                timeout=timeout,
+                poll_interval=poll_interval,
+            )
         )
 
     @server.tool(

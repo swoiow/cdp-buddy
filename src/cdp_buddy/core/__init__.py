@@ -1,11 +1,21 @@
 """Decoupled core capabilities shared by future MCP and panel consumers."""
 
+from cdp_buddy.core.chrome_discovery import ChromeDiscovery
 from cdp_buddy.core.contracts import (
+    ChromeCandidate,
+    ChromeDiscoveryResult,
     CookieMetadata,
     CookieMutationResult,
     CookieRecord,
     DomQueryNode,
     DomQueryResult,
+    DomSearchError,
+    DomSearchNode,
+    DomSearchResult,
+    ScriptEvaluationResult,
+    ScriptExceptionSummary,
+    ScriptStackFrame,
+    SelectorWaitResult,
     TabCommandResult,
     TabEvent,
     TabSummary,
@@ -16,6 +26,9 @@ from cdp_buddy.core.tabs import TabManager
 
 
 __all__ = [
+    "ChromeCandidate",
+    "ChromeDiscovery",
+    "ChromeDiscoveryResult",
     "CookieManager",
     "CookieManagerSettings",
     "CookieMetadata",
@@ -25,6 +38,13 @@ __all__ = [
     "DomQueryNode",
     "DomQueryResult",
     "DomQuerySettings",
+    "DomSearchError",
+    "DomSearchNode",
+    "DomSearchResult",
+    "ScriptEvaluationResult",
+    "ScriptExceptionSummary",
+    "ScriptStackFrame",
+    "SelectorWaitResult",
     "TabCommandResult",
     "TabEvent",
     "TabManager",
