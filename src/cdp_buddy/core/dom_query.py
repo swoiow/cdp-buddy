@@ -63,6 +63,26 @@ class DomSnapshotIndex:
     nodes: list[SnapshotNode]
 
 
+class _SnapshotStringResolver:
+    """Resolve DOMSnapshot string indexes against one string table."""
+
+    def __init__(self, strings: Sequence[Any]) -> None:
+        self.strings = strings
+
+    def resolve(self, index: Any) -> str:
+        if index is None:
+            return ""
+        if isinstance(index, int):
+            if index < 0:
+                return ""
+            if index >= len(self.strings):
+                raise DomQueryError("snapshot string index is out of range")
+            return str(self.strings[index])
+        if isinstance(index, list):
+            return "".join(self.resolve(item) for item in index)
+        return str(index)
+
+
 class DomQueryEngine:
     """Build semantic queries over resolved DOMSnapshot documents."""
 
@@ -278,19 +298,8 @@ class DomQueryEngine:
         if not isinstance(clickable, list):
             raise DomQueryError("snapshot clickable data is malformed")
 
-        def resolve_string(index: Any) -> str:
-            if index is None:
-                return ""
-            if isinstance(index, int):
-                if index < 0:
-                    return ""
-                if index < 0 or index >= len(strings):
-                    raise DomQueryError("snapshot string index is out of range")
-                return str(strings[index])
-            if isinstance(index, list):
-                return "".join(resolve_string(item) for item in index)
-            return str(index)
-
+        string_resolver = _SnapshotStringResolver(strings)
+        resolve_string = string_resolver.resolve
         attribute_map = self._resolve_attributes(attributes, resolve_string)
         text_map = self._resolve_rare_strings(text_values, resolve_string)
         layout_text = {

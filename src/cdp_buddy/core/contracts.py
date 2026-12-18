@@ -56,6 +56,20 @@ class ChromeDiscoveryResult:
 
 
 @dataclass(frozen=True, slots=True)
+class ChromeLaunchResult:
+    """Result of starting a dedicated Chrome debugging instance."""
+
+    executable: str
+    profile_dir: str
+    host: str
+    port: int
+    chrome_origin: str
+    dynamic_port: bool
+    headless: bool
+    pid: int
+
+
+@dataclass(frozen=True, slots=True)
 class TabEvent:
     """A protocol event attributed to one attached tab."""
 

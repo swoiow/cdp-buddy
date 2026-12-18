@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+
 import pytest
 
 from cdp_buddy.cdp import CDPCommandError, CDPWebSocketClient

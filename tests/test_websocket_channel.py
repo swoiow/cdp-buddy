@@ -8,7 +8,7 @@ from dataclasses import replace
 from typing import Any
 
 from cdp_buddy.cdp import TargetInfo
-from cdp_buddy.panel.app import app, DevToolService, settings
+from cdp_buddy.panel.app import DevToolService, app, settings
 from cdp_buddy.panel.config import Settings
 from cdp_buddy.panel.stores import PanelStore
 

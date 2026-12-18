@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import json
-import pytest
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from cdp_buddy.core.chrome_discovery import ChromeDiscovery
 from cdp_buddy.core.dom_query import DomQueryEngine, DomQuerySettings
 from cdp_buddy.mcp.server import (
     CDPBrowserSession,
-    create_mcp_server,
     TabEventLog,
     TabEventLogSettings,
+    create_mcp_server,
 )
 from tests.core.fake_cdp import FakeCDPClient
 
@@ -32,6 +33,7 @@ class SessionStub:
         self.observe = _ObserveStub()
         self.discovery = _DiscoveryStub()
         self.event_log = TabEventLog()
+        self.launcher = _ChromeLauncherStub()
 
     def require_tabs(self) -> _TabManagerStub:
         return self.tabs
@@ -45,9 +47,41 @@ class SessionStub:
     def require_observe(self) -> _ObserveStub:
         return self.observe
 
+    async def use_chrome_origin(self, chrome_origin: str) -> None:
+        self.discovery = _DiscoveryStub(chrome_origin)
+
+    async def connect(self) -> dict[str, Any]:
+        return {"connected": True, "reused": False, "chromeOrigin": self.discovery.origin}
+
 
 class _DiscoveryStub:
-    origin = "http://127.0.0.1:9222"
+    def __init__(self, origin: str = "http://127.0.0.1:9222") -> None:
+        self.origin = origin
+
+
+class _ChromeLauncherStub:
+    def __init__(self) -> None:
+        self.launch_calls: list[dict[str, Any]] = []
+
+    def launch(
+        self,
+        *,
+        executable: str | None,
+        port: int | None,
+        profile_dir: str | None,
+        headless: bool,
+        connect: bool,
+    ) -> Any:
+        self.launch_calls.append(
+            {
+                "executable": executable,
+                "port": port,
+                "profile_dir": profile_dir,
+                "headless": headless,
+                "connect": connect,
+            }
+        )
+        return _LaunchResultStub(port=port or 9345)
 
 
 class ChromeDiscoveryForTest(ChromeDiscovery):
@@ -57,6 +91,18 @@ class ChromeDiscoveryForTest(ChromeDiscovery):
 
     def _suggested_profile_dir(self) -> str:
         return f"{self._test_home}/.cdp-buddy-profile"
+
+
+@dataclass(frozen=True, slots=True)
+class _LaunchResultStub:
+    port: int
+    executable: str = "C:/chrome/chrome.exe"
+    profile_dir: str = "C:/Users/user/.cdp-buddy-profile"
+    host: str = "127.0.0.1"
+    chrome_origin: str = "http://127.0.0.1:9345"
+    dynamic_port: bool = True
+    headless: bool = False
+    pid: int = 4242
 
 
 class _TabManagerStub:
@@ -491,6 +537,8 @@ async def test_mcp_tools_list_contract() -> None:
     tools = await server.list_tools()
 
     assert [tool.name for tool in tools] == [
+        "launch_chrome",
+        "stop_chrome",
         "find_chrome",
         "browser_status",
         "connect_browser",
@@ -519,6 +567,40 @@ async def test_mcp_tools_list_contract() -> None:
         "delete_cookies",
         "send_tab_command",
     ]
+
+
+@pytest.mark.asyncio
+async def test_mcp_launch_chrome_uses_dynamic_port_and_updates_origin() -> None:
+    session = SessionStub()
+    server = create_mcp_server(session)
+
+    result = await server.call_tool(
+        "launch_chrome",
+        {
+            "port": None,
+            "profile_dir": None,
+            "headless": True,
+            "connect": True,
+        },
+    )
+    status = json.loads((await server.call_tool("browser_status", {})).content[0].text)
+
+    assert session.launcher.launch_calls == [
+        {
+            "executable": None,
+            "port": None,
+            "profile_dir": None,
+            "headless": True,
+            "connect": True,
+        }
+    ]
+    assert session.discovery.origin == "http://127.0.0.1:9345"
+    assert status["chromeOrigin"] == "http://127.0.0.1:9345"
+    parsed = json.loads(result.content[0].text)
+    assert parsed["port"] == 9345
+    assert parsed["dynamicPort"] is True
+    assert parsed["chromeOrigin"] == "http://127.0.0.1:9345"
+    assert parsed["connected"] is True
 
 
 @pytest.mark.asyncio

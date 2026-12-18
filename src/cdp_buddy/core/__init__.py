@@ -1,6 +1,7 @@
 """Decoupled core capabilities shared by future MCP and panel consumers."""
 
 from cdp_buddy.core.chrome_discovery import ChromeDiscovery
+from cdp_buddy.core.chrome_launcher import ChromeLaunchError, ChromeLauncher
 from cdp_buddy.core.contracts import (
     ChromeCandidate,
     ChromeDiscoveryResult,

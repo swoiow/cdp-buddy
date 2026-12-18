@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
 from typing import Any
+
+import pytest
 
 from cdp_buddy.cdp import CDPCommandError
 from cdp_buddy.core.page import PageDriver, PageDriverError

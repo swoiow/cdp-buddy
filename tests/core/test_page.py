@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import base64
-import pytest
 from typing import Any
+
+import pytest
 
 from cdp_buddy.core.contracts import SelectorWaitResult
 from cdp_buddy.core.page import PageDriver, PageDriverError

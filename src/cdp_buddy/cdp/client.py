@@ -52,7 +52,7 @@ class CDPDiscovery:
         self.timeout = timeout
 
     async def version(self) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with httpx.AsyncClient(timeout=self.timeout, trust_env=False) as client:
             response = await client.get(urljoin(self.origin + "/", "json/version"))
             response.raise_for_status()
             return response.json()
@@ -66,7 +66,7 @@ class CDPDiscovery:
         return url
 
     async def targets(self) -> list[TargetInfo]:
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with httpx.AsyncClient(timeout=self.timeout, trust_env=False) as client:
             response = await client.get(urljoin(self.origin + "/", "json/list"))
             response.raise_for_status()
             raw = response.json()
