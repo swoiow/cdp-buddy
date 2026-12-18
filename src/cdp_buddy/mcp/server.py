@@ -1,4 +1,22 @@
-"""MCP server layer for the browser-aware CDP capabilities."""
+"""MCP server layer for the browser-aware CDP capabilities.
+
+@AI: MCP backend decision (Ricky, 2026-12-04) — this layer migrates to Bee
+ASGI's native MCP (``beeapi.mcp``); the official MCP SDK is NOT kept as a
+second track. This module still imports the official SDK only until the
+migration wave lands; do not add new official-SDK-only features here.
+
+@AI/HUMAN: Two development gates are OPEN and unhandled. They are also
+raised at runtime via :class:`DevelopmentGateWarning` (see
+``DEVELOPMENT_GATES`` below) so they cannot be silently forgotten:
+1. Client interop — the MCP client actually in use has not yet been
+   verified against a Bee HTTP endpoint. Bee native MCP is HTTP-only
+   (no stdio) and speaks wire revision 2026-07-28 only, with no
+   2025-11-25 initialize/session compatibility.
+2. Screenshot result shape — Bee tool results currently support text and
+   structured JSON only, with no generic rich-media content. How a
+   screenshot (image bytes) is returned to the client is undecided.
+Remove a gate from ``DEVELOPMENT_GATES`` only when it is actually closed.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +24,7 @@ import asyncio
 import base64
 import json
 import time
+import warnings
 from collections import deque
 from dataclasses import dataclass
 from typing import Any
@@ -22,6 +41,32 @@ from cdp_buddy.core.dom_query import DomQueryEngine
 from cdp_buddy.core.observe import ObservationCenter
 from cdp_buddy.core.page import PageDriver
 from cdp_buddy.core.tabs import TabManager
+
+
+class DevelopmentGateWarning(UserWarning):
+    """Raised at runtime while a development gate in this module is open."""
+
+
+# @AI/HUMAN: Open development gates for the Bee ASGI MCP migration. Keep in
+# sync with the module header; closing a gate means removing its entry here
+# AND its header paragraph in the same change.
+DEVELOPMENT_GATES: tuple[str, ...] = (
+    "client-interop: the MCP client in use is not yet verified against a "
+    "Bee HTTP endpoint (Bee native MCP is HTTP-only, wire 2026-07-28, no "
+    "stdio, no 2025-11-25 session compatibility)",
+    "screenshot-result-shape: Bee tool results support text and structured "
+    "JSON only; the shape for returning screenshot image bytes is undecided",
+)
+
+
+def emit_development_gate_notice() -> None:
+    """Surface every open development gate as a warning and a log line."""
+
+    if not DEVELOPMENT_GATES:
+        return
+    message = "cdp-buddy MCP development gates open: " + "; ".join(DEVELOPMENT_GATES)
+    warnings.warn(message, DevelopmentGateWarning, stacklevel=2)
+    get_logger("cdp_buddy.mcp.server").warning(message)
 
 
 class CDPBuddyTools:
@@ -742,6 +787,7 @@ def _serialize_dataclass(value: Any) -> dict[str, Any] | list[Any] | None:
 
 def create_mcp_server(session: CDPBrowserSession) -> MCPServer:
     """Create an MCP server with semantic, non-protocol tools."""
+    emit_development_gate_notice()
     server = MCPServer(
         name="cdp-buddy",
         description="Multi-tab CDP automation with cookie management and DOM queries.",

@@ -8,6 +8,7 @@ from typing import Any
 
 from cdp_buddy.cdp import CDPError
 from cdp_buddy.core.contracts import CookieMetadata, CookieMutationResult, CookieRecord
+from cdp_buddy.tracing import traced
 
 
 class CookieManagerError(CDPError):
@@ -37,6 +38,7 @@ class CookieManager:
         self.client = client
         self.settings = settings or CookieManagerSettings()
 
+    @traced
     async def list_cookies(
         self,
         *,
@@ -78,6 +80,7 @@ class CookieManager:
             pass
         return records
 
+    @traced
     async def set_cookies(
         self,
         cookies: Sequence[Mapping[str, Any]],
@@ -97,6 +100,7 @@ class CookieManager:
         await self.client.send("Storage.setCookies", params)
         return CookieMutationResult(changed=True, count=len(validated))
 
+    @traced
     async def delete_cookies(
         self,
         *,

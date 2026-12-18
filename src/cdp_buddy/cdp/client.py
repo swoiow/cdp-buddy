@@ -14,6 +14,8 @@ import httpx
 import websockets
 from cells import json
 
+from cdp_buddy.tracing import traced
+
 
 class CDPError(RuntimeError):
     """Base error for CDP transport and protocol failures."""
@@ -142,6 +144,7 @@ class CDPWebSocketClient:
             with contextlib.suppress(Exception):
                 await websocket.close()
 
+    @traced
     async def send(
         self,
         method: str,

@@ -10,6 +10,7 @@ from typing import Any
 
 from cdp_buddy.cdp import CDPError
 from cdp_buddy.core.contracts import TabCommandResult, TabEvent, TabSummary
+from cdp_buddy.tracing import traced
 
 
 class TabManagerError(CDPError):
@@ -66,6 +67,7 @@ class TabManager:
         """Register an async listener for attributed tab events."""
         self._event_listeners.append(listener)
 
+    @traced
     async def refresh(self) -> list[TabSummary]:
         """Refresh the registry from Target.getTargets."""
         result = await self.client.send("Target.getTargets", {})
@@ -86,6 +88,7 @@ class TabManager:
                     self.targets_by_session.pop(session_id, None)
         return self.list_tabs()
 
+    @traced
     def list_tabs(self) -> list[TabSummary]:
         """Return page and tab targets in registry order."""
         summaries: list[TabSummary] = []
@@ -105,6 +108,7 @@ class TabManager:
             )
         return summaries
 
+    @traced
     async def create_tab(self, url: str = "about:blank") -> TabCommandResult:
         """Create a tab and return its target identity without attaching."""
         result = await self.client.send("Target.createTarget", {"url": url})
@@ -112,12 +116,14 @@ class TabManager:
         await self.refresh()
         return TabCommandResult(target_id=target_id, success=True)
 
+    @traced
     async def activate_tab(self, target_id: str) -> TabCommandResult:
         """Bring an existing tab to the foreground."""
         self._require_known_target(target_id)
         await self.client.send("Target.activateTarget", {"targetId": target_id})
         return TabCommandResult(target_id=target_id, success=True)
 
+    @traced
     async def close_tab(self, target_id: str) -> TabCommandResult:
         """Close a tab and detach the managed session when present."""
         self._require_known_target(target_id)
@@ -130,6 +136,7 @@ class TabManager:
             self.sessions.pop(target_id, None)
         return TabCommandResult(target_id=target_id, success=True)
 
+    @traced
     async def attach_tab(self, target_id: str) -> TabCommandResult:
         """Attach to a tab using flat session mode."""
         self._require_known_target(target_id)
@@ -147,6 +154,7 @@ class TabManager:
             self.targets_by_session[session_id] = target_id
         return TabCommandResult(target_id=target_id, success=True, session_id=session_id)
 
+    @traced
     async def send_to_tab(
         self,
         session_id: str,

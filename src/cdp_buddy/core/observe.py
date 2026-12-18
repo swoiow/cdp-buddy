@@ -23,6 +23,7 @@ from cdp_buddy.core.contracts import (
     TabEvent,
 )
 from cdp_buddy.core.tabs import TabManager
+from cdp_buddy.tracing import traced
 
 
 class ObservationCenterError(CDPError):
@@ -220,6 +221,7 @@ class ObservationCenter:
         self._next_seq = 1
         tabs.on_event(self.record)
 
+    @traced
     async def observe_tab(
         self,
         target_id: str,
@@ -261,6 +263,7 @@ class ObservationCenter:
             success=True,
         )
 
+    @traced
     async def stop_observing_tab(
         self,
         target_id: str,
@@ -308,6 +311,7 @@ class ObservationCenter:
         self._next_seq += 1
         self._network.apply(event, seq)
 
+    @traced
     def list_network_requests(
         self,
         target_id: str,

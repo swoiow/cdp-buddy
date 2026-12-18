@@ -22,6 +22,7 @@ from cdp_buddy.core.contracts import (
     DomSemanticResult,
     DomTextSummary,
 )
+from cdp_buddy.tracing import traced
 
 
 class DomQueryError(ValueError):
@@ -102,6 +103,7 @@ class DomQueryEngine:
             "includePaintOrder": include_paint_order,
         }
 
+    @traced
     def resolve_snapshot(self, snapshot: Mapping[str, Any]) -> list[DomSnapshotIndex]:
         """Resolve all documents in a captureSnapshot result."""
         documents = snapshot.get("documents")
@@ -120,6 +122,7 @@ class DomQueryEngine:
             indexes.append(self._resolve_document(document, strings))
         return indexes
 
+    @traced
     def query(
         self,
         indexes: Sequence[DomSnapshotIndex],
@@ -175,6 +178,7 @@ class DomQueryEngine:
             )
         return results
 
+    @traced
     def list_links(
         self,
         indexes: Sequence[DomSnapshotIndex],
@@ -220,6 +224,7 @@ class DomQueryEngine:
             document_urls=tuple(document_urls),
         )
 
+    @traced
     def list_forms(
         self,
         indexes: Sequence[DomSnapshotIndex],

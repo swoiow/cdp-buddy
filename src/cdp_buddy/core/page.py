@@ -24,6 +24,7 @@ from cdp_buddy.core.contracts import (
     SelectorWaitResult,
 )
 from cdp_buddy.core.tabs import TabManager
+from cdp_buddy.tracing import traced
 
 
 class PageDriverError(CDPError):
@@ -53,6 +54,7 @@ class PageDriver:
             poll_interval,
         )
 
+    @traced
     async def navigate(
         self,
         session_id: str,
@@ -74,6 +76,7 @@ class PageDriver:
         )
         return result
 
+    @traced
     async def evaluate(
         self,
         session_id: str,
@@ -93,6 +96,7 @@ class PageDriver:
             raise PageDriverError(result.error.message)
         return result.value
 
+    @traced
     async def evaluate_script(
         self,
         session_id: str,
@@ -156,6 +160,7 @@ class PageDriver:
             stack_frames=frames,
         )
 
+    @traced
     async def search_dom(
         self,
         session_id: str,
@@ -295,6 +300,7 @@ class PageDriver:
             ),
         )
 
+    @traced
     async def wait_for_expression(
         self,
         session_id: str,
@@ -317,6 +323,7 @@ class PageDriver:
             await asyncio.sleep(effective_interval)
         raise PageDriverError(f"timed out waiting for expression: {expression}")
 
+    @traced
     async def wait_for_selector(
         self,
         session_id: str,
@@ -384,6 +391,7 @@ class PageDriver:
             )
         return effective_interval
 
+    @traced
     async def screenshot(
         self,
         session_id: str,

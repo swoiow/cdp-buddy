@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from cdp_buddy.core.contracts import ChromeCandidate, ChromeDiscoveryResult
+from cdp_buddy.tracing import traced
 
 
 _WINDOWS_CANDIDATES = (
@@ -35,6 +36,7 @@ class ChromeDiscovery:
     def __init__(self, home: Path | str | None = None) -> None:
         self.home = Path(home) if home is not None else Path.home()
 
+    @traced
     def discover(self) -> ChromeDiscoveryResult:
         """Return local executable candidates and a suggested profile directory."""
         candidates = tuple(self._candidates())
@@ -95,7 +97,7 @@ class ChromeDiscovery:
         ]
 
     def _suggested_profile_dir(self) -> str | None:
-        home_profile = self.home / ".cdp-buddy-profile"
+        home_profile = self.home / "cdp-buddy" / "cdp-buddy-profile"
         if os.access(self.home, os.W_OK):
             return str(home_profile)
         return None
