@@ -74,11 +74,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def build_chrome_command(
-    chrome: str,
-    port: int,
-    user_data_dir: Path,
-    *,
-    visible: bool,
+    chrome: str, port: int, user_data_dir: Path, *, visible: bool
 ) -> list[str]:
     """Build a sandbox-preserving isolated Chrome command."""
     command = [

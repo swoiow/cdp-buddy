@@ -81,16 +81,25 @@ async def test_cookie_deletion_requires_confirmation_and_scope() -> None:
 @pytest.mark.asyncio
 async def test_cookie_deletion_deletes_selected_domain_cookies() -> None:
     client = FakeCDPClient()
-    manager = CookieManager(client)
+
+    class TabsStub:
+        sessions = {"tab-1": "session-1"}
+
+    manager = CookieManager(client, tabs=TabsStub())
     result = await manager.delete_cookies(domains=["example.test"], names=["session"], confirm=True)
 
     assert result.changed is True
     assert result.count == 1
+    # Network.deleteCookies is page-session scoped; browser-level sends
+    # return -32601, so deletion must carry an attached session id.
     assert (
         "Network.deleteCookies",
         {"name": "session", "domain": "example.test"},
-        None,
+        "session-1",
     ) in client.commands
+
+    with pytest.raises(CookieManagerError, match="attached tab session"):
+        await CookieManager(FakeCDPClient()).delete_cookies(domains=["example.test"], confirm=True)
 
 
 @pytest.mark.asyncio

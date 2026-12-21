@@ -34,9 +34,11 @@ class CookieManager:
         self,
         client: Any,
         settings: CookieManagerSettings | None = None,
+        tabs: Any = None,
     ) -> None:
         self.client = client
         self.settings = settings or CookieManagerSettings()
+        self.tabs = tabs
 
     @traced
     async def list_cookies(
@@ -137,13 +139,22 @@ class CookieManager:
         if not selected:
             return CookieMutationResult(changed=False, count=0)
 
+        # Network.deleteCookies is page-session scoped: sent at browser
+        # level it returns -32601 (QA 2026-12-21). Route it through any
+        # attached tab session; Storage has no per-cookie delete.
+        session_id = None
+        if self.tabs is not None and self.tabs.sessions:
+            session_id = next(iter(self.tabs.sessions.values()))
+        if session_id is None:
+            raise CookieManagerError(
+                "cookie deletion needs an attached tab session; "
+                "attach_tab first, then retry delete_cookies"
+            )
         for cookie in selected:
             params: dict[str, Any] = {"name": cookie.name, "domain": cookie.domain}
             if browser_context_id is not None:
                 params["browserContextId"] = browser_context_id
-            # Network.deleteCookies supports domain-scoped deletion without a
-            # value; Storage domain does not expose a per-cookie delete command.
-            await self.client.send("Network.deleteCookies", params)
+            await self.client.send("Network.deleteCookies", params, session_id=session_id)
 
         return CookieMutationResult(changed=True, count=len(selected))
 

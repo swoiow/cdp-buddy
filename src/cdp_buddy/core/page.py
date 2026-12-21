@@ -460,3 +460,28 @@ class PageDriver:
         if len(screenshot) > self.max_screenshot_bytes:
             raise PageDriverError(f"screenshot exceeds {self.max_screenshot_bytes} byte limit")
         return screenshot
+
+    @traced
+    async def pdf(
+        self,
+        session_id: str,
+        *,
+        landscape: bool = False,
+        print_background: bool = True,
+    ) -> bytes:
+        """Print the tab to PDF bytes via Page.printToPDF."""
+        result = await self.tabs.send_to_tab(
+            session_id,
+            "Page.printToPDF",
+            {"landscape": landscape, "printBackground": print_background},
+        )
+        data = result.get("data")
+        if not isinstance(data, str):
+            raise PageDriverError("Page.printToPDF did not return base64 data")
+        try:
+            document = base64.b64decode(data, validate=True)
+        except Exception as exc:
+            raise PageDriverError("pdf data is not valid base64") from exc
+        if len(document) > self.max_screenshot_bytes:
+            raise PageDriverError(f"pdf exceeds {self.max_screenshot_bytes} byte limit")
+        return document

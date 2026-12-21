@@ -128,7 +128,8 @@ class InputDriver:
             raise InputDriverError(
                 "modifiers must be a bitmask 0-15 (Alt=1, Ctrl=2, Meta=4, Shift=8)"
             )
-        code, virtual_key = _KEY_CODES.get(key, (key, 0))
+        default_code = f"Key{key.upper()}" if len(key) == 1 and key.isalpha() else key
+        code, virtual_key = _KEY_CODES.get(key, (default_code, 0))
         params: dict[str, Any] = {
             "key": " " if key == "Space" else key,
             "code": code,
@@ -137,8 +138,12 @@ class InputDriver:
         if virtual_key:
             params["windowsVirtualKeyCode"] = virtual_key
             params["nativeVirtualKeyCode"] = virtual_key
-        if len(key) == 1:
+        if len(key) == 1 and not modifiers:
             params["text"] = key
+        if modifiers & 2 and key.lower() == "a":
+            # Trusted select-all; a bare Ctrl+A key event does not select
+            # in headless/rich editors, the editing command does.
+            params["commands"] = ["selectAll"]
         await self.tabs.send_to_tab(
             session_id, "Input.dispatchKeyEvent", {"type": "keyDown", **params}
         )

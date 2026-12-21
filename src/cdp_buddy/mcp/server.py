@@ -386,6 +386,20 @@ class CDPBuddyTools:
             "base64": base64.b64encode(screenshot).decode("ascii"),
         }
 
+    async def capture_pdf(
+        self,
+        session_id: str,
+        landscape: bool = False,
+        print_background: bool = True,
+    ) -> dict[str, str]:
+        document = await self.session.require_page().pdf(
+            session_id, landscape=landscape, print_background=print_background
+        )
+        return {
+            "format": "pdf",
+            "base64": base64.b64encode(document).decode("ascii"),
+        }
+
     async def click_element(
         self,
         session_id: str,
@@ -749,6 +763,11 @@ _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
         ToolAnnotations(read_only_hint=True),
     ),
     (
+        "capture_pdf",
+        "Print one attached tab to PDF and return it as base64 data.",
+        ToolAnnotations(read_only_hint=True),
+    ),
+    (
         "click_element",
         (
             "Trusted mouse click on one attached tab: pass a CSS selector or "
@@ -992,7 +1011,7 @@ class CDPBrowserSession:
             raise
         self.client = client
         self.tabs = tabs
-        self.cookies = CookieManager(client)
+        self.cookies = CookieManager(client, tabs=tabs)
         self.observe = ObservationCenter(tabs)
         self.dom = DomQueryEngine()
         self.page = PageDriver(tabs)

@@ -572,6 +572,7 @@ async def test_mcp_tools_list_contract() -> None:
         "wait_for_expression",
         "wait_for_selector",
         "capture_screenshot",
+        "capture_pdf",
         "click_element",
         "type_text",
         "press_key",
