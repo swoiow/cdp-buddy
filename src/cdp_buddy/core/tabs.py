@@ -5,12 +5,16 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from cdp_buddy.cdp import CDPError
 from cdp_buddy.core.contracts import TabCommandResult, TabEvent, TabSummary
 from cdp_buddy.tracing import traced
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 class TabManagerError(CDPError):
@@ -112,6 +116,8 @@ class TabManager:
     async def create_tab(self, url: str = "about:blank") -> TabCommandResult:
         """Create a tab and return its target identity without attaching."""
         result = await self.client.send("Target.createTarget", {"url": url})
+        if not result.get("targetId"):
+            raise TabManagerError("Target.createTarget returned no targetId")
         target_id = str(result["targetId"])
         await self.refresh()
         return TabCommandResult(target_id=target_id, success=True)
@@ -148,6 +154,8 @@ class TabManager:
         result = await self.client.send(
             "Target.attachToTarget", {"targetId": target_id, "flatten": True}
         )
+        if not result.get("sessionId"):
+            raise TabManagerError("Target.attachToTarget returned no sessionId")
         session_id = str(result["sessionId"])
         async with self._lock:
             self.sessions[target_id] = session_id
@@ -192,7 +200,14 @@ class TabManager:
             return
         while True:
             event = await queue.get()
-            await self._dispatch_event(event)
+            try:
+                await self._dispatch_event(event)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                # A malformed event or faulty projection must not turn one bad
+                # callback into a permanently dead router and silent network log.
+                LOGGER.exception("CDP tab event routing failed; event ignored: %s", exc)
 
     async def _dispatch_event(self, event: dict[str, Any]) -> None:
         method = event.get("method")

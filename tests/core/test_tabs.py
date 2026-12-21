@@ -108,3 +108,41 @@ async def test_tab_manager_send_to_tab_requires_attached_session() -> None:
     with pytest.raises(TabManagerError):
         await manager.send_to_tab("session-missing", "Network.enable")
     await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_tab_manager_event_pump_survives_listener_error() -> None:
+    client = FakeCDPClient()
+    manager = TabManager(client)
+    received: list[str] = []
+
+    async def failing_listener(event: TabEvent) -> None:
+        raise RuntimeError("listener failure")
+
+    async def collecting_listener(event: TabEvent) -> None:
+        received.append(event.method)
+
+    manager.on_event(collecting_listener)
+    manager.on_event(failing_listener)
+    await manager.start()
+    await manager.attach_tab("target-1")
+
+    await client.events.put(
+        {
+            "sessionId": "session-1",
+            "method": "Network.requestWillBeSent",
+            "params": {"requestId": "r1"},
+        }
+    )
+    await asyncio.sleep(0)
+    await client.events.put(
+        {
+            "sessionId": "session-1",
+            "method": "Network.responseReceived",
+            "params": {"requestId": "r1"},
+        }
+    )
+    await asyncio.sleep(0)
+
+    assert received == ["Network.requestWillBeSent", "Network.responseReceived"]
+    await manager.stop()

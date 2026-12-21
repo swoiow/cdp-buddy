@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from cdp_buddy.cdp import CDPError
 from cdp_buddy.core.contracts import (
     AccessibilityNode,
     AccessibilityTreeResult,
@@ -25,7 +26,7 @@ from cdp_buddy.core.contracts import (
 from cdp_buddy.tracing import traced
 
 
-class DomQueryError(ValueError):
+class DomQueryError(CDPError):
     """Raised when a snapshot or query is malformed."""
 
 
@@ -282,47 +283,78 @@ class DomQueryEngine:
         document: Mapping[str, Any],
         strings: Sequence[Any],
     ) -> DomSnapshotIndex:
+        """Resolve one DocumentSnapshot (real DOMSnapshot wire shape).
+
+        NodeTreeSnapshot arrays are parallel to node index: ``attributes``
+        holds one flat [nameIndex, valueIndex, ...] row per node (empty
+        when the node has none), ``nodeValue`` one string-table index per
+        node (-1 = none), and parentage comes from ``parentIndex``.
+        """
         nodes_table = document.get("nodes", {})
         if not isinstance(nodes_table, Mapping):
             raise DomQueryError("snapshot document nodes is malformed")
 
         node_types = nodes_table.get("nodeType", [])
         node_names = nodes_table.get("nodeName", [])
+        node_values = nodes_table.get("nodeValue", [])
+        parent_indexes = nodes_table.get("parentIndex", [])
         backend_node_ids = nodes_table.get("backendNodeId", [])
-        clickable = nodes_table.get("isClickable", {}).get("index", [])
         attributes = nodes_table.get("attributes", [])
-        text_values = nodes_table.get("nodeValue", [])
-        children = nodes_table.get("children", [])
+        clickable = nodes_table.get("isClickable", {}).get("index", [])
         layout = document.get("layout", {})
-        layout_tree_nodes = layout.get("layoutTreeNodes", []) if isinstance(layout, dict) else []
+        if not isinstance(layout, Mapping):
+            layout = {}
 
-        if not isinstance(node_types, list) or not isinstance(node_names, list):
-            raise DomQueryError("snapshot node type/name data is malformed")
-        if not isinstance(attributes, list) or not isinstance(children, list):
-            raise DomQueryError("snapshot attribute/children data is malformed")
-        if not isinstance(clickable, list):
-            raise DomQueryError("snapshot clickable data is malformed")
+        for field_name, value in (
+            ("nodeType", node_types),
+            ("nodeName", node_names),
+            ("nodeValue", node_values),
+            ("parentIndex", parent_indexes),
+            ("attributes", attributes),
+            ("isClickable.index", clickable),
+        ):
+            if not isinstance(value, list):
+                raise DomQueryError(f"snapshot {field_name} data is malformed")
 
-        string_resolver = _SnapshotStringResolver(strings)
-        resolve_string = string_resolver.resolve
+        resolve_string = _SnapshotStringResolver(strings).resolve
         attribute_map = self._resolve_attributes(attributes, resolve_string)
-        text_map = self._resolve_rare_strings(text_values, resolve_string)
-        layout_text = {
-            int(node["domNodeIndex"]): str(node["layoutText"])
-            for node in layout_tree_nodes
-            if isinstance(node, Mapping) and node.get("layoutText") is not None
-        }
+        child_rows: dict[int, list[int]] = {}
+        for position, parent in enumerate(parent_indexes):
+            if isinstance(parent, int) and parent >= 0:
+                child_rows.setdefault(parent, []).append(position)
+        layout_text = self._resolve_layout_text(layout, resolve_string)
+
+        raw_text: dict[int, str] = {}
+        for position, value_index in enumerate(node_values):
+            if isinstance(value_index, int) and value_index >= 0:
+                raw_text[position] = resolve_string(value_index)
+
+        def descendant_text(position: int) -> str | None:
+            parts: list[str] = []
+            stack = list(child_rows.get(position, ()))
+            while stack:
+                child = stack.pop(0)
+                if child in raw_text:
+                    parts.append(raw_text[child])
+                stack[0:0] = child_rows.get(child, ())
+            joined = " ".join(part.strip() for part in parts if part.strip())
+            return joined or None
 
         nodes: list[SnapshotNode] = []
-        child_rows = self._resolve_children(children)
         for position, node_type in enumerate(node_types):
-            node_name = resolve_string(node_names[position]) if position < len(node_names) else ""
+            node_type = int(node_type)
+            if node_type == 3:
+                text = raw_text.get(position)
+            else:
+                text = descendant_text(position) or layout_text.get(position)
             nodes.append(
                 SnapshotNode(
                     index=position,
-                    node_type=int(node_type),
-                    node_name=node_name,
-                    text=text_map.get(position) or layout_text.get(position),
+                    node_type=node_type,
+                    node_name=(
+                        resolve_string(node_names[position]) if position < len(node_names) else ""
+                    ),
+                    text=text,
                     attributes=attribute_map.get(position, {}),
                     backend_node_id=(
                         int(backend_node_ids[position])
@@ -330,90 +362,49 @@ class DomQueryEngine:
                         else None
                     ),
                     clickable=position in clickable,
-                    children=child_rows.get(position, ()),
+                    children=tuple(child_rows.get(position, ())),
                     frame_id=None,
                 )
             )
 
-        document_url_index = document.get("documentURL")
-        title_index = document.get("title")
-        frame_id_index = document.get("frameId")
         return DomSnapshotIndex(
-            document_url=resolve_string(document_url_index),
-            title=resolve_string(title_index) or None,
-            frame_id=resolve_string(frame_id_index) or None,
+            document_url=resolve_string(document.get("documentURL")),
+            title=resolve_string(document.get("title")) or None,
+            frame_id=resolve_string(document.get("frameId")) or None,
             nodes=nodes,
         )
 
+    @staticmethod
     def _resolve_attributes(
-        self,
         attributes: Sequence[Any],
         resolve_string: Any,
     ) -> dict[int, dict[str, str | None]]:
         resolved: dict[int, dict[str, str | None]] = {}
-        for row in attributes:
-            if isinstance(row, Sequence) and len(row) == 0:
-                continue
-            if isinstance(row, Sequence) and all(isinstance(item, int) for item in row):
-                # Newer Chrome versions emit one [nameIndex, valueIndex, ...]
-                # row per node. Row position is therefore the node index.
-                if len(row) < 2 or len(row) % 2:
-                    raise DomQueryError("snapshot attribute row is malformed")
-                node_index = len(resolved)
-                for offset in range(0, len(row), 2):
-                    name = resolve_string(row[offset])
-                    value = resolve_string(row[offset + 1])
-                    resolved.setdefault(node_index, {})[name] = value
-                continue
-            if isinstance(row, Sequence) and len(row) == 3:
-                # Newer Chrome versions flatten attributes as
-                # [nodeIndex, [nameIndex, valueIndex, ...], shadowRootType].
-                node_index = int(row[0])
-                pairs = row[1]
-            elif isinstance(row, Sequence) and len(row) == 2:
-                node_index = int(row[0])
-                pairs = row[1]
-            else:
+        for node_index, row in enumerate(attributes):
+            if not isinstance(row, Sequence) or isinstance(row, (str, bytes)):
                 raise DomQueryError("snapshot attribute row is malformed")
-            if pairs is None:
-                resolved.setdefault(node_index, {})
-                continue
-            if not isinstance(pairs, Sequence):
-                raise DomQueryError("snapshot attribute pairs are malformed")
+            if len(row) % 2:
+                raise DomQueryError("snapshot attribute row is malformed")
             values: dict[str, str | None] = {}
-            for pair in pairs:
-                if not isinstance(pair, Sequence) or len(pair) != 2:
-                    raise DomQueryError("snapshot attribute pair is malformed")
-                name = resolve_string(pair[0])
-                value = resolve_string(pair[1]) if pair[1] is not None else None
-                values[name] = value
-            resolved.setdefault(node_index, {}).update(values)
+            for offset in range(0, len(row), 2):
+                values[resolve_string(row[offset])] = resolve_string(row[offset + 1])
+            if values:
+                resolved[node_index] = values
         return resolved
 
-    def _resolve_rare_strings(self, values: Any, resolve_string: Any) -> dict[int, str]:
-        if not isinstance(values, Sequence):
-            raise DomQueryError("snapshot rare string data is malformed")
+    @staticmethod
+    def _resolve_layout_text(
+        layout: Mapping[str, Any],
+        resolve_string: Any,
+    ) -> dict[int, str]:
+        node_indexes = layout.get("nodeIndex", [])
+        texts = layout.get("text", [])
+        if not isinstance(node_indexes, list) or not isinstance(texts, list):
+            return {}
         resolved: dict[int, str] = {}
-        for row in values:
-            if isinstance(row, int):
-                # Newer Chrome versions encode rare strings directly in
-                # nodeValue by string-table index. -1 means no value.
-                if int(row) >= 0:
-                    resolved[len(resolved)] = resolve_string(row)
-                continue
-            if not isinstance(row, Sequence) or len(row) != 2:
-                raise DomQueryError("snapshot rare string row is malformed")
-            resolved[int(row[0])] = resolve_string(row[1])
-        return resolved
-
-    def _resolve_children(self, children: Any) -> dict[int, tuple[int, ...]]:
-        if not isinstance(children, Sequence):
-            raise DomQueryError("snapshot children data is malformed")
-        resolved: dict[int, tuple[int, ...]] = {}
-        for row in children:
-            if not isinstance(row, Sequence) or len(row) != 2:
-                raise DomQueryError("snapshot children row is malformed")
-            resolved[int(row[0])] = tuple(int(item) for item in row[1])
+        for position, node_index in enumerate(node_indexes):
+            if position < len(texts) and isinstance(texts[position], int) and texts[position] >= 0:
+                resolved[int(node_index)] = resolve_string(texts[position])
         return resolved
 
     def _matching_nodes(
@@ -494,6 +485,7 @@ class DomQueryEngine:
 
         nodes: list[AccessibilityNode] = []
         by_id: dict[str, AccessibilityNode] = {}
+        parent_by_child: dict[str, str] = {}
         for raw in raw_nodes:
             if not isinstance(raw, Mapping):
                 continue
@@ -517,15 +509,17 @@ class DomQueryEngine:
             )
             nodes.append(node)
             by_id[node_id] = node
+            for child_id in node.children:
+                parent_by_child.setdefault(child_id, node_id)
 
         bounded_nodes: list[AccessibilityNode] = []
         for node in nodes:
-            if self._depth(node_id=node.node_id, by_id=by_id) > max_depth:
+            if self._depth(node.node_id, parent_by_child) > max_depth:
                 continue
             children = tuple(
                 child_id
                 for child_id in node.children
-                if self._depth(node_id=child_id, by_id=by_id) <= max_depth
+                if self._depth(child_id, parent_by_child) <= max_depth
             )
             bounded_nodes.append(
                 AccessibilityNode(
@@ -547,20 +541,16 @@ class DomQueryEngine:
             total_nodes=len(nodes),
         )
 
-    def _depth(self, *, node_id: str, by_id: dict[str, AccessibilityNode]) -> int:
+    @staticmethod
+    def _depth(node_id: str, parent_by_child: Mapping[str, str]) -> int:
         depth = 1
         current = node_id
         visited: set[str] = set()
-        while current in by_id:
-            current_child = current
-            current = ""
-            for candidate_id, candidate in by_id.items():
-                if current_child in candidate.children:
-                    current = candidate_id
-                    break
-            if not current or current in visited:
+        while current in parent_by_child:
+            if current in visited:
                 break
             visited.add(current)
+            current = parent_by_child[current]
             depth += 1
             if depth > 64:
                 break

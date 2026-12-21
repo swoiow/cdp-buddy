@@ -263,3 +263,63 @@ async def test_network_aggregation_scopes_request_ids_by_target() -> None:
     assert [item.url for item in two.requests] == ["https://two.test/"]
     await center.stop()
     await tabs.stop()
+
+
+@pytest.mark.asyncio
+async def test_observe_reenables_domains_after_session_replaced() -> None:
+    """QA P0-01: detach/reattach replaces sessionId and drops enables;
+    observing again must re-enable on the live session, not starve."""
+    client = FakeCDPClient()
+    tabs = TabManager(client)
+    await tabs.start()
+    center = ObservationCenter(tabs)
+    await center.observe_tab("target-1", ["network"])
+    assert ("Network.enable", {}, "session-1") in client.commands
+
+    # Simulate detach + reattach under a new session id.
+    tabs.sessions["target-1"] = "session-2"
+    tabs.targets_by_session["session-2"] = "target-1"
+    client.commands.clear()
+
+    await center.observe_tab("target-1", ["network"])
+    assert ("Network.enable", {}, "session-2") in client.commands
+    assert center.sessions["target-1"].session_id == "session-2"
+
+
+@pytest.mark.asyncio
+async def test_stop_observing_after_detach_cleans_local_state() -> None:
+    """QA P0-01/P0-05: stopping after detach must not raise or wedge."""
+    client = FakeCDPClient()
+    tabs = TabManager(client)
+    await tabs.start()
+    center = ObservationCenter(tabs)
+    await center.observe_tab("target-1", ["network"])
+
+    tabs.sessions.pop("target-1")
+    tabs.targets_by_session.pop("session-1", None)
+
+    result = await center.stop_observing_tab("target-1")
+    assert result.action == "stopped"
+    assert "target-1" not in center.sessions
+
+
+@pytest.mark.asyncio
+async def test_network_data_received_before_response_does_not_crash() -> None:
+    """Live-found: dataReceived with no prior lengths must aggregate,
+    not raise TypeError and drop the event."""
+    client = FakeCDPClient()
+    tabs = TabManager(client)
+    await tabs.start()
+    center = ObservationCenter(tabs)
+    await center.observe_tab("target-1", ["network"])
+
+    center.record(
+        _event(
+            "target-1",
+            "Network.dataReceived",
+            {"requestId": "r1", "dataLength": 10, "encodedDataLength": 12},
+        )
+    )
+    page = center.list_network_requests("target-1")
+    assert page.requests[0].decoded_data_length == 10
+    assert page.requests[0].encoded_data_length == 12

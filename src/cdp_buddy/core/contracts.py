@@ -371,3 +371,96 @@ class SelectorWaitResult:
     match_count: int
     timed_out: bool = False
     error: DomSearchError | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class InputActionResult:
+    """Result of one trusted Input-domain action on a tab."""
+
+    action: str
+    success: bool
+    selector: str | None = None
+    x: float | None = None
+    y: float | None = None
+    detail: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PageDigest:
+    """One bounded observation: page state plus actionable surface.
+
+    Links/forms/actionable entries are already token-trimmed projections
+    (text+href, field selectors, button selectors), not raw DOM nodes.
+    """
+
+    url: str
+    title: str
+    ready_state: str
+    text: str
+    links: tuple[dict[str, Any], ...] = ()
+    forms: tuple[dict[str, Any], ...] = ()
+    actionable: tuple[dict[str, Any], ...] = ()
+    frames: tuple[dict[str, Any], ...] = ()
+    issues: tuple[ConsoleIssue, ...] = ()
+    failed_requests: tuple[dict[str, Any], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class StepResult:
+    """Compact per-step outcome inside a scenario sequence."""
+
+    index: int
+    action: str
+    success: bool
+    detail: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RunStepsResult:
+    """Scenario sequence outcome plus one final bounded digest."""
+
+    steps: tuple[StepResult, ...]
+    digest: PageDigest | None = None
+    diff: DigestDiff | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FillFormResult:
+    """Form-fill outcome plus one bounded digest of the resulting page."""
+
+    filled: tuple[str, ...]
+    submitted: bool
+    digest: PageDigest | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ConsoleIssue:
+    """One bounded console/log/exception projection entry."""
+
+    level: str
+    text: str
+    source: str
+
+
+@dataclass(frozen=True, slots=True)
+class DigestDiff:
+    """What changed between two page digests; unchanged parts omitted."""
+
+    url: str | None = None
+    title: str | None = None
+    text: str | None = None
+    links_added: tuple[str, ...] = ()
+    links_removed: tuple[str, ...] = ()
+    actionable_added: tuple[str, ...] = ()
+    actionable_removed: tuple[str, ...] = ()
+    new_issues: tuple[ConsoleIssue, ...] = ()
+    new_failed_requests: tuple[dict[str, Any], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ExtractListResult:
+    """Structured rows extracted from repeated elements in one call."""
+
+    selector: str
+    count: int
+    items: tuple[dict[str, Any], ...] = ()

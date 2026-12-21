@@ -20,6 +20,8 @@ class RecordingTabManager(TabManager):
         super().__init__(FakeCDPClient())
         self.page_commands: list[tuple[str, dict[str, Any], str | None]] = []
         self.screenshot_responses: list[str] = []
+        self.navigated = False
+        self.navigate_error_text: str | None = None
 
     async def send_to_tab(
         self,
@@ -61,6 +63,13 @@ class RecordingTabManager(TabManager):
                     }
             if expression == "document.readyState === 'complete'":
                 return {"result": {"type": "boolean", "value": True}}
+            if "performance.timeOrigin" in expression:
+                state = (
+                    {"href": "https://example.test/", "readyState": "complete", "timeOrigin": 2.0}
+                    if self.navigated
+                    else {"href": "about:blank", "readyState": "complete", "timeOrigin": 1.0}
+                )
+                return {"result": {"type": "object", "value": state}}
             if expression == "1 + 1":
                 return {"result": {"type": "number", "value": 2}}
             if expression == "throw new Error('boom')":
@@ -89,6 +98,9 @@ class RecordingTabManager(TabManager):
             if expression == "false":
                 return {"result": {"type": "boolean", "value": False}}
         if method == "Page.navigate":
+            self.navigated = True
+            if self.navigate_error_text:
+                return {"frameId": "frame-1", "errorText": self.navigate_error_text}
             return {"frameId": "frame-1", "loaderId": "loader-1"}
         if method == "Page.captureScreenshot":
             if self.screenshot_responses:
@@ -109,15 +121,12 @@ async def test_page_driver_navigates_and_waits_for_load() -> None:
     assert result["frameId"] == "frame-1"
     assert ("Page.enable", {}, "session-1") in manager.page_commands
     assert ("Page.navigate", {"url": "https://example.test/"}, "session-1") in manager.page_commands
-    assert (
-        "Runtime.evaluate",
-        {
-            "expression": "document.readyState === 'complete'",
-            "awaitPromise": False,
-            "returnByValue": True,
-        },
-        "session-1",
-    ) in manager.page_commands
+    probes = [
+        params
+        for method, params, _ in manager.page_commands
+        if method == "Runtime.evaluate" and "performance.timeOrigin" in params["expression"]
+    ]
+    assert len(probes) >= 2  # before + after navigation
 
 
 @pytest.mark.asyncio
@@ -212,3 +221,43 @@ async def test_page_driver_screenshot_rejects_invalid_contract() -> None:
         await driver.screenshot("session-1", image_format="png")
     with pytest.raises(PageDriverError, match="exceeds"):
         await driver.screenshot("session-1", image_format="png")
+
+
+@pytest.mark.asyncio
+async def test_navigate_error_text_raises_with_detail() -> None:
+    """QA P0-03: Page.navigate errorText must not report success."""
+    manager = RecordingTabManager()
+    manager.navigate_error_text = "net::ERR_NAME_NOT_RESOLVED"
+    driver = PageDriver(manager, poll_interval=0.01)
+    manager.targets_by_session["session-1"] = "target-1"
+    manager.sessions["target-1"] = "session-1"
+
+    with pytest.raises(PageDriverError, match="ERR_NAME_NOT_RESOLVED"):
+        await driver.navigate("session-1", "https://nope.invalid/")
+
+
+@pytest.mark.asyncio
+async def test_navigate_timeout_is_seconds_and_bounded() -> None:
+    """QA P0-03: timeout=30000 (ms thinking) errors, naming seconds."""
+    manager = RecordingTabManager()
+    driver = PageDriver(manager, poll_interval=0.01)
+    manager.targets_by_session["session-1"] = "target-1"
+    manager.sessions["target-1"] = "session-1"
+
+    with pytest.raises(PageDriverError, match="seconds"):
+        await driver.navigate("session-1", "https://example.test/", timeout=30000)
+
+
+def test_search_expression_delimiters_balance() -> None:
+    """QA P0-02 regression: generated JS must be syntactically balanced.
+
+    The fake CDP client returns canned responses and cannot catch a
+    malformed expression; delimiter balance would have caught the
+    original extra-paren / misplaced-brace template bug.
+    """
+    driver = PageDriver(RecordingTabManager())
+    for selector, query_type in (("a[href]", "css"), ("//a", "xpath"), ("body", "css")):
+        expression = driver._build_dom_search_expression(selector, query_type, 5)
+        assert expression.count("(") == expression.count(")"), expression
+        assert expression.count("{") == expression.count("}"), expression
+        assert expression.endswith("})()"), expression

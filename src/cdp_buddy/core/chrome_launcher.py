@@ -12,12 +12,13 @@ from urllib.parse import urljoin
 
 import httpx
 
+from cdp_buddy.cdp import CDPError
 from cdp_buddy.core.chrome_discovery import ChromeDiscovery
 from cdp_buddy.core.contracts import ChromeLaunchResult
 from cdp_buddy.tracing import traced
 
 
-class ChromeLaunchError(RuntimeError):
+class ChromeLaunchError(CDPError):
     """Chrome could not be launched or its CDP endpoint did not become ready."""
 
 
@@ -41,7 +42,7 @@ class ChromeLauncher:
         self,
         *,
         executable: str | None = None,
-        port: int | None = None,
+        port: int | str | None = None,
         profile_dir: Path | str | None = None,
         headless: bool = False,
         connect: bool = False,
@@ -57,7 +58,8 @@ class ChromeLauncher:
         if not Path(chrome_path).is_file():
             raise ChromeLaunchError(f"Chrome executable does not exist: {chrome_path}")
 
-        selected_port = self._select_port(port)
+        host = self._select_bind_host(port)
+        selected_port = self._select_available_port(host, port if port is not None else None)
         selected_profile = profile_dir or self._default_profile_dir()
         profile = Path(selected_profile)
         try:
@@ -70,6 +72,7 @@ class ChromeLauncher:
             chrome_path,
             "--disable-crash-reporter",
             "--disable-crashpad",
+            f"--remote-debugging-address={host}",
             f"--remote-debugging-port={selected_port}",
             f"--user-data-dir={profile}",
             "--remote-allow-origins=*",
@@ -102,7 +105,7 @@ class ChromeLauncher:
         return ChromeLaunchResult(
             executable=chrome_path,
             profile_dir=str(profile),
-            host="127.0.0.1",
+            host=host,
             port=selected_port,
             chrome_origin=origin,
             dynamic_port=port is None,
@@ -139,14 +142,33 @@ class ChromeLauncher:
         except OSError:
             return self.project_dir / "cdp-buddy" / "cdp-buddy-profile"
 
-    def _select_port(self, requested: int | None) -> int:
+    @staticmethod
+    def _select_bind_host(port: int | str | None) -> str:
+        """Resolve the Chrome debug bind address without weakening defaults.
+
+        Loopback remains the safe default. Setting an explicit port requests a
+        non-loopback bind; empty-string port is the explicit consent form.
+        """
+        if isinstance(port, str):
+            if port.strip().lower() in {"", "all", "any", "0.0.0.0"}:
+                return "0.0.0.0"
+            if port.strip() == "127.0.0.1":
+                return "127.0.0.1"
+            raise ChromeLaunchError(
+                "invalid Chrome debugging bind: use a numeric port for loopback "
+                'or port="" for 0.0.0.0'
+            )
+        return "127.0.0.1"
+
+    @staticmethod
+    def _select_available_port(host: str, requested: int | None) -> int:
         if requested is not None:
             if not 1 <= requested <= 65535:
                 raise ChromeLaunchError(f"invalid Chrome debugging port: {requested}")
             return requested
 
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
-            server.bind(("127.0.0.1", 0))
+            server.bind((host, 0))
             return int(server.getsockname()[1])
 
     def _wait_until_ready(self, origin: str) -> None:
@@ -159,7 +181,9 @@ class ChromeLauncher:
                     f"Chrome exited during startup with code {self.process.returncode}"
                 )
             try:
-                response = httpx.get(url, timeout=0.5)
+                # CDP is local control traffic; never route readiness probes
+                # through system or user proxy environment variables.
+                response = httpx.get(url, timeout=0.5, trust_env=False)
                 if response.status_code == 200:
                     return
                 last_error = RuntimeError(

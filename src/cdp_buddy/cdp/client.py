@@ -54,6 +54,8 @@ class CDPDiscovery:
         self.timeout = timeout
 
     async def version(self) -> dict[str, Any]:
+        # CDP discovery is always local-loopback control traffic; never route
+        # it through user or system HTTP proxy environment variables.
         async with httpx.AsyncClient(timeout=self.timeout, trust_env=False) as client:
             response = await client.get(urljoin(self.origin + "/", "json/version"))
             response.raise_for_status()
@@ -68,6 +70,7 @@ class CDPDiscovery:
         return url
 
     async def targets(self) -> list[TargetInfo]:
+        # Local CDP discovery must bypass proxy environment variables.
         async with httpx.AsyncClient(timeout=self.timeout, trust_env=False) as client:
             response = await client.get(urljoin(self.origin + "/", "json/list"))
             response.raise_for_status()
@@ -165,7 +168,7 @@ class CDPWebSocketClient:
         }
         if session_id is not None:
             command["sessionId"] = session_id
-        message = json.dumps(command, separators=(",", ":"))
+        message = json.dumps(command, separators=(",", ":"), ensure_ascii=False)
         try:
             async with self._send_lock:
                 await self._websocket.send(message)

@@ -22,15 +22,19 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import json
+import functools
+import os
 import time
 import warnings
 from collections import deque
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
 
+from cells import json
 from cells.log import get_logger
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from cdp_buddy.cdp import CDPDiscovery, CDPError, CDPWebSocketClient
@@ -38,8 +42,10 @@ from cdp_buddy.core.chrome_discovery import ChromeDiscovery
 from cdp_buddy.core.chrome_launcher import ChromeLauncher
 from cdp_buddy.core.cookies import CookieManager
 from cdp_buddy.core.dom_query import DomQueryEngine
+from cdp_buddy.core.input import InputDriver
 from cdp_buddy.core.observe import ObservationCenter
 from cdp_buddy.core.page import PageDriver
+from cdp_buddy.core.scenario import ScenarioDriver
 from cdp_buddy.core.tabs import TabManager
 
 
@@ -82,7 +88,7 @@ class CDPBuddyTools:
     async def launch_chrome(
         self,
         executable: str | None = None,
-        port: int | None = None,
+        port: int | str | None = None,
         profile_dir: str | None = None,
         headless: bool = False,
         connect: bool = False,
@@ -160,7 +166,9 @@ class CDPBuddyTools:
         return _json(await self.session.require_observe().observe_tab(target_id, domains))
 
     async def stop_observing_tab(
-        self, target_id: str, domains: list[str] | None = None
+        self,
+        target_id: str,
+        domains: list[str] | None = None,
     ) -> dict[str, Any]:
         return _json(await self.session.require_observe().stop_observing_tab(target_id, domains))
 
@@ -378,6 +386,163 @@ class CDPBuddyTools:
             "base64": base64.b64encode(screenshot).decode("ascii"),
         }
 
+    async def click_element(
+        self,
+        session_id: str,
+        selector: str | None = None,
+        query_type: str = "css",
+        x: float | None = None,
+        y: float | None = None,
+        button: str = "left",
+        click_count: int = 1,
+    ) -> dict[str, Any]:
+        return _json(
+            await self.session.require_input().click(
+                session_id,
+                selector=selector,
+                query_type=query_type,
+                x=x,
+                y=y,
+                button=button,
+                click_count=click_count,
+            )
+        )
+
+    async def type_text(
+        self,
+        session_id: str,
+        text: str,
+        selector: str | None = None,
+        query_type: str = "css",
+    ) -> dict[str, Any]:
+        return _json(
+            await self.session.require_input().type_text(
+                session_id, text, selector=selector, query_type=query_type
+            )
+        )
+
+    async def press_key(
+        self,
+        session_id: str,
+        key: str,
+        modifiers: int = 0,
+    ) -> dict[str, Any]:
+        return _json(
+            await self.session.require_input().press_key(session_id, key, modifiers=modifiers)
+        )
+
+    async def scroll_tab(
+        self,
+        session_id: str,
+        delta_x: float = 0,
+        delta_y: float = 600,
+        selector: str | None = None,
+        query_type: str = "css",
+        x: float | None = None,
+        y: float | None = None,
+    ) -> dict[str, Any]:
+        return _json(
+            await self.session.require_input().scroll(
+                session_id,
+                delta_x=delta_x,
+                delta_y=delta_y,
+                selector=selector,
+                query_type=query_type,
+                x=x,
+                y=y,
+            )
+        )
+
+    async def page_digest(
+        self,
+        session_id: str,
+        max_text: int = 2000,
+        max_links: int = 30,
+        max_actionable: int = 30,
+        observe: bool = True,
+    ) -> dict[str, Any]:
+        return _json(
+            await self.session.require_scenario().page_digest(
+                session_id,
+                max_text=max_text,
+                max_links=max_links,
+                max_actionable=max_actionable,
+                observe=observe,
+            )
+        )
+
+    async def run_steps(
+        self,
+        session_id: str,
+        steps: list[dict[str, Any]],
+        stop_on_error: bool = True,
+        digest_mode: str = "full",
+    ) -> dict[str, Any]:
+        return _json(
+            await self.session.require_scenario().run_steps(
+                session_id,
+                steps,
+                stop_on_error=stop_on_error,
+                digest_mode=digest_mode,
+            )
+        )
+
+    async def fill_form(
+        self,
+        session_id: str,
+        fields: list[dict[str, Any]],
+        submit_selector: str | None = None,
+        wait_selector: str | None = None,
+        timeout: float = 10.0,
+    ) -> dict[str, Any]:
+        return _json(
+            await self.session.require_scenario().fill_form(
+                session_id,
+                fields,
+                submit_selector=submit_selector,
+                wait_selector=wait_selector,
+                timeout=timeout,
+            )
+        )
+
+    async def click_and_wait(
+        self,
+        session_id: str,
+        selector: str,
+        query_type: str = "css",
+        wait_selector: str | None = None,
+        wait_expression: str | None = None,
+        timeout: float = 10.0,
+    ) -> dict[str, Any]:
+        return _json(
+            await self.session.require_scenario().click_and_wait(
+                session_id,
+                selector=selector,
+                query_type=query_type,
+                wait_selector=wait_selector,
+                wait_expression=wait_expression,
+                timeout=timeout,
+            )
+        )
+
+    async def extract_list(
+        self,
+        session_id: str,
+        selector: str,
+        fields: dict[str, str] | None = None,
+        max_items: int = 50,
+        max_text: int = 300,
+    ) -> dict[str, Any]:
+        return _json(
+            await self.session.require_scenario().extract_list(
+                session_id,
+                selector=selector,
+                fields=fields,
+                max_items=max_items,
+                max_text=max_text,
+            )
+        )
+
     async def list_cookies(
         self,
         domains: list[str] | None = None,
@@ -442,8 +607,12 @@ _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
         "launch_chrome",
         (
             "Start a dedicated Chrome process for CDP and wait for /json/version. "
-            "port=None requests a free dynamic port at launch time; an integer pins "
-            "the debugging port. The default profile directory is "
+            "port=None requests a free dynamic loopback port; an integer pins the "
+            'loopback-only debugging port; the special string port="" opts into '
+            "binding all interfaces on 0.0.0.0 and must be requested only after "
+            "the user explicitly approves remote access. Client discovery still "
+            "reports http://127.0.0.1:<port>. "
+            "The default profile directory is "
             "~/.cdp-buddy-profile, falling back to .cdp-buddy-profile in the "
             "project directory when home is not writable. Ask the user for a path "
             "only when they request a custom profile location."
@@ -580,6 +749,99 @@ _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
         ToolAnnotations(read_only_hint=True),
     ),
     (
+        "click_element",
+        (
+            "Trusted mouse click on one attached tab: pass a CSS selector or "
+            "XPath (query_type) to click the element center after scrolling it "
+            "into view, or x/y viewport coordinates. Input-domain events are "
+            "trusted, unlike synthetic JavaScript events."
+        ),
+        ToolAnnotations(read_only_hint=False, idempotent_hint=False),
+    ),
+    (
+        "type_text",
+        (
+            "Insert text as trusted input on one attached tab. With selector, "
+            "the element is clicked/focused first; without, text goes to the "
+            "currently focused element."
+        ),
+        ToolAnnotations(read_only_hint=False, idempotent_hint=False),
+    ),
+    (
+        "press_key",
+        (
+            "Press one key on one attached tab: Enter, Tab, Escape, Backspace, "
+            "Delete, arrows, Home/End, PageUp/PageDown, Space, or a single "
+            "character. modifiers is a bitmask: Alt=1, Ctrl=2, Meta=4, Shift=8."
+        ),
+        ToolAnnotations(read_only_hint=False, idempotent_hint=False),
+    ),
+    (
+        "scroll_tab",
+        (
+            "Wheel-scroll one attached tab by delta_x/delta_y at a selector, "
+            "an x/y point, or the viewport center by default."
+        ),
+        ToolAnnotations(read_only_hint=False, idempotent_hint=False),
+    ),
+    (
+        "page_digest",
+        (
+            "One bounded observation of a tab: url, title, readyState, text "
+            "excerpt, visible links, forms with field selectors, and clickable "
+            "elements with ready-to-use selectors, iframe summary, and (when "
+            "observing) console issues plus failed requests. observe=true "
+            "(default) auto-enables network/runtime/log observation. "
+            "Prefer this over chaining "
+            "extract_text_summary/list_links/list_forms/search_dom."
+        ),
+        ToolAnnotations(read_only_hint=True),
+    ),
+    (
+        "run_steps",
+        (
+            "Execute an action sequence server-side in one call and return "
+            "compact per-step results plus a final page digest (digest_mode "
+            "full|diff|none; diff returns only what changed). Steps are "
+            "objects with action navigate|click|type|press|scroll|"
+            "wait_selector|wait_expression|wait_network_idle and the fields "
+            "that action needs "
+            "(url, selector, query_type, text, key, modifiers, delta_x, "
+            "delta_y, expression, timeout in seconds). Unknown actions or "
+            "keys are rejected. Use this instead of one tool call per action."
+        ),
+        ToolAnnotations(read_only_hint=False, idempotent_hint=False),
+    ),
+    (
+        "fill_form",
+        (
+            "Fill many form fields in one call: fields is a list of "
+            "{selector, value} (select elements are set by value). Optional "
+            "submit_selector clicks after filling; wait_selector waits for "
+            "the consequence. Returns a bounded digest of the result page."
+        ),
+        ToolAnnotations(read_only_hint=False, idempotent_hint=False),
+    ),
+    (
+        "click_and_wait",
+        (
+            "Click a selector, wait for wait_selector and/or wait_expression, "
+            "and return step results plus a bounded digest of the result page."
+        ),
+        ToolAnnotations(read_only_hint=False, idempotent_hint=False),
+    ),
+    (
+        "extract_list",
+        (
+            "Extract repeated elements (table rows, cards, list items) as "
+            "structured data in one call. fields maps output names to "
+            "sub-selectors inside each item; a sub-selector ending in @attr "
+            'reads that attribute (e.g. "a@href"). Without fields each item '
+            "is text plus href when present."
+        ),
+        ToolAnnotations(read_only_hint=True),
+    ),
+    (
         "list_cookies",
         "Return cookie metadata by default; values require include_values=true.",
         ToolAnnotations(read_only_hint=True),
@@ -603,7 +865,6 @@ _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
         ToolAnnotations(destructive_hint=False, idempotent_hint=False),
     ),
 )
-
 
 LOGGER = get_logger(__name__)
 
@@ -678,15 +939,33 @@ LOGGER = get_logger(__name__)
 class CDPBrowserSession:
     """Own browser transport and the managers exposed through MCP."""
 
-    def __init__(self, chrome_origin: str | None = None) -> None:
+    def __init__(
+        self,
+        chrome_origin: str | None = None,
+        *,
+        allow_remote_origin: bool = False,
+    ) -> None:
         self.launcher = ChromeLauncher()
-        self.discovery = CDPDiscovery(chrome_origin or "http://127.0.0.1:9222")
+        origin = chrome_origin or "http://127.0.0.1:9222"
+        parsed = urlparse(origin)
+        if (
+            parsed.scheme != "http"
+            or parsed.hostname not in {"127.0.0.1", "localhost"}
+            or parsed.port is None
+        ) and not allow_remote_origin:
+            raise CDPError(
+                "Chrome CDP origin must be loopback http://127.0.0.1:<port> or "
+                "http://localhost:<port> unless remote origins are explicitly allowed"
+            )
+        self.discovery = CDPDiscovery(origin)
         self.client: CDPWebSocketClient | None = None
         self.tabs: TabManager | None = None
         self.cookies: CookieManager | None = None
         self.observe: ObservationCenter | None = None
         self.dom: DomQueryEngine | None = None
         self.page: PageDriver | None = None
+        self.input: InputDriver | None = None
+        self.scenario: ScenarioDriver | None = None
         self.event_log = TabEventLog()
 
     async def use_chrome_origin(self, chrome_origin: str) -> None:
@@ -701,31 +980,44 @@ class CDPBrowserSession:
         if self.client is not None:
             return {"connected": True, "reused": True, "chromeOrigin": self.discovery.origin}
         websocket_url = await self.discovery.browser_web_socket_url()
-        self.client = CDPWebSocketClient(websocket_url)
-        await self.client.connect()
-        self.tabs = TabManager(self.client)
-        self.cookies = CookieManager(self.client)
-        self.observe = ObservationCenter(self.tabs)
+        client = CDPWebSocketClient(websocket_url)
+        await client.connect()
+        tabs = TabManager(client)
+        try:
+            self.event_log = TabEventLog()
+            tabs.on_event(self._record_tab_event)
+            await tabs.start()
+        except BaseException:
+            await client.close()
+            raise
+        self.client = client
+        self.tabs = tabs
+        self.cookies = CookieManager(client)
+        self.observe = ObservationCenter(tabs)
         self.dom = DomQueryEngine()
-        self.page = PageDriver(self.tabs)
-        self.tabs.on_event(self._record_tab_event)
-        await self.tabs.start()
+        self.page = PageDriver(tabs)
+        self.input = InputDriver(tabs)
+        self.scenario = ScenarioDriver(tabs, self.page, self.input, self.observe)
         return {"connected": True, "reused": False, "chromeOrigin": self.discovery.origin}
 
     async def stop(self) -> None:
         """Stop routing and close the browser WebSocket."""
-        if self.tabs is not None:
-            if self.observe is not None:
-                await self.observe.stop()
-            await self.tabs.stop()
+        try:
+            if self.tabs is not None:
+                if self.observe is not None:
+                    await self.observe.stop()
+                await self.tabs.stop()
+        finally:
             self.tabs = None
-        if self.client is not None:
-            await self.client.close()
-            self.client = None
+            if self.client is not None:
+                await self.client.close()
+                self.client = None
         self.cookies = None
         self.observe = None
         self.dom = None
         self.page = None
+        self.input = None
+        self.scenario = None
 
     def require_tabs(self) -> TabManager:
         """Return the active tab manager."""
@@ -745,6 +1037,18 @@ class CDPBrowserSession:
             raise CDPError("browser session is not started")
         return self.page
 
+    def require_input(self) -> InputDriver:
+        """Return the active input driver."""
+        if self.tabs is None or self.input is None:
+            raise CDPError("browser session is not started")
+        return self.input
+
+    def require_scenario(self) -> ScenarioDriver:
+        """Return the active scenario driver."""
+        if self.tabs is None or self.scenario is None:
+            raise CDPError("browser session is not started")
+        return self.scenario
+
     def require_observe(self) -> ObservationCenter:
         """Return the active observation center."""
         if self.observe is None:
@@ -762,27 +1066,32 @@ class CDPBrowserSession:
 
 
 def _json(value: Any) -> dict[str, Any]:
-    """Convert one public dataclass into its upper-layer dictionary."""
-    return json.loads(json.dumps(value, default=_serialize_dataclass))
+    """Convert one public dataclass into its upper-layer dictionary.
+
+    Conversion is explicit recursion, not json.dumps(default=...):
+    cells-json's orjson backend serializes dataclasses natively and
+    would bypass the default hook, leaking snake_case field names.
+    """
+    return _to_jsonable(value)
+
+
+def _to_jsonable(value: Any) -> Any:
+    if hasattr(value, "__dataclass_fields__"):
+        return {
+            _snake_to_camel(name): _to_jsonable(getattr(value, name))
+            for name in value.__dataclass_fields__
+            if name != "metadata"
+        }
+    if isinstance(value, dict):
+        return {key: _to_jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_to_jsonable(item) for item in value]
+    return value
 
 
 def _snake_to_camel(value: str) -> str:
     head, *tail = value.split("_")
     return head + "".join(part.title() for part in tail)
-
-
-def _serialize_dataclass(value: Any) -> dict[str, Any] | list[Any] | None:
-    if hasattr(value, "__dataclass_fields__"):
-        return {
-            _snake_to_camel(name): getattr(value, name)
-            for name in value.__dataclass_fields__
-            if name != "metadata"
-        }
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    if value is None or isinstance(value, (str, int, float, bool)):
-        return value
-    return str(value)
 
 
 def create_mcp_server(session: CDPBrowserSession) -> MCPServer:
@@ -795,11 +1104,21 @@ def create_mcp_server(session: CDPBrowserSession) -> MCPServer:
     tools = CDPBuddyTools(session)
 
     for tool_name, description, annotations in _TOOL_CONTRACTS:
+        handler = getattr(tools, tool_name)
+
+        @functools.wraps(handler)
+        async def run_with_structured_errors(*args, _handler=handler, _name=tool_name, **kwargs):
+            try:
+                return await _handler(*args, **kwargs)
+            except CDPError as exc:
+                # SDK prefixes anticipated ToolError text with the tool name.
+                raise ToolError(str(exc)) from exc
+
         server.tool(
             name=tool_name,
             description=description,
             annotations=annotations,
-        )(getattr(tools, tool_name))
+        )(run_with_structured_errors)
     return server
 
 
@@ -811,10 +1130,15 @@ async def run_server(server: MCPServer, session: CDPBrowserSession) -> None:
         await session.stop()
 
 
-def serve(chrome_origin: str) -> None:
+def serve(
+    chrome_origin: str | None = None,
+    *,
+    allow_remote_origin: bool | None = None,
+) -> None:
     """Run the MCP server on stdio; Chrome launch and connection remain lazy."""
-    session = CDPBrowserSession()
-    if chrome_origin:
-        session.discovery = CDPDiscovery(chrome_origin)
+    if allow_remote_origin is None:
+        raw_flag = os.getenv("CDP_BUDDY_ALLOW_REMOTE_CDP_ORIGIN", "")
+        allow_remote_origin = raw_flag.strip().lower() in {"1", "true", "yes", "on"}
+    session = CDPBrowserSession(chrome_origin, allow_remote_origin=allow_remote_origin)
     server = create_mcp_server(session)
     asyncio.run(run_server(server, session))

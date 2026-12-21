@@ -1,11 +1,12 @@
 [project]
 name = "cdp-buddy"
-version = "0.1.2"
+version = "0.5.1"
 description = "Chrome DevTools Protocol automation and MCP tools built on cdp_buddy"
 requires-python = ">=3.14"
 dependencies = [
     "cells-cli>=0.2",
     "cells-json>=0.4",
+    "cells-log>=0.3",
     "httpx>=0.28,<0.29",
     "mcp>=2.3,<3",
     "uvicorn>=0.35",

@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
+from cells import json
+from mcp.server.mcpserver.exceptions import ToolError
 
+from cdp_buddy.cdp import CDPError
 from cdp_buddy.core.chrome_discovery import ChromeDiscovery
+from cdp_buddy.core.chrome_launcher import ChromeLauncher
 from cdp_buddy.core.dom_query import DomQueryEngine, DomQuerySettings
 from cdp_buddy.mcp.server import (
     CDPBrowserSession,
     TabEventLog,
     TabEventLogSettings,
     create_mcp_server,
+    serve,
 )
 from tests.core.fake_cdp import FakeCDPClient
 
@@ -62,6 +66,7 @@ class _DiscoveryStub:
 class _ChromeLauncherStub:
     def __init__(self) -> None:
         self.launch_calls: list[dict[str, Any]] = []
+        self.launch_result: Any = None
 
     def launch(
         self,
@@ -72,6 +77,10 @@ class _ChromeLauncherStub:
         headless: bool,
         connect: bool,
     ) -> Any:
+        result = _LaunchResultStub(
+            port=port if isinstance(port, int) else 9345,
+            host=ChromeLauncher._select_bind_host(port),
+        )
         self.launch_calls.append(
             {
                 "executable": executable,
@@ -81,7 +90,8 @@ class _ChromeLauncherStub:
                 "connect": connect,
             }
         )
-        return _LaunchResultStub(port=port or 9345)
+        self.launch_result = result
+        return result
 
 
 class ChromeDiscoveryForTest(ChromeDiscovery):
@@ -136,12 +146,12 @@ class _TabManagerStub:
                         "documentURL": 0,
                         "title": 1,
                         "nodes": {
+                            "parentIndex": [-1, 0, 1],
                             "nodeType": [1, 1, 3],
                             "nodeName": [2, 3, 4],
                             "backendNodeId": [10, 11, 12],
-                            "attributes": [[0, [[2, 5]]]],
-                            "nodeValue": [[2, 6]],
-                            "children": [[0, [1, 2]]],
+                            "attributes": [[], [2, 5], []],
+                            "nodeValue": [-1, -1, 6],
                             "isClickable": {"index": [1]},
                         },
                         "layout": {},
@@ -562,6 +572,15 @@ async def test_mcp_tools_list_contract() -> None:
         "wait_for_expression",
         "wait_for_selector",
         "capture_screenshot",
+        "click_element",
+        "type_text",
+        "press_key",
+        "scroll_tab",
+        "page_digest",
+        "run_steps",
+        "fill_form",
+        "click_and_wait",
+        "extract_list",
         "list_cookies",
         "set_cookies",
         "delete_cookies",
@@ -601,6 +620,27 @@ async def test_mcp_launch_chrome_uses_dynamic_port_and_updates_origin() -> None:
     assert parsed["dynamicPort"] is True
     assert parsed["chromeOrigin"] == "http://127.0.0.1:9345"
     assert parsed["connected"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("port", "expected_host"),
+    [
+        (None, "127.0.0.1"),
+        (9222, "127.0.0.1"),
+        ("", "0.0.0.0"),
+    ],
+)
+async def test_mcp_launch_chrome_bind_host_is_loopback_unless_explicitly_approved(
+    port: int | str | None,
+    expected_host: str,
+) -> None:
+    session = SessionStub()
+    server = create_mcp_server(session)
+    await server.call_tool("launch_chrome", {"port": port})
+
+    assert session.launcher.launch_calls[-1]["port"] == port
+    assert session.launcher.launch_result.host == expected_host
 
 
 @pytest.mark.asyncio
@@ -929,6 +969,63 @@ async def test_mcp_evaluate_tab_script_returns_structured_result() -> None:
         "value": 2,
         "error": None,
     }
+
+
+@pytest.mark.asyncio
+async def test_mcp_cdp_errors_are_surfaced_as_tool_errors() -> None:
+    class _FailingSession(SessionStub):
+        def require_tabs(self) -> Any:
+            raise CDPError("browser session is not started")
+
+    server = create_mcp_server(_FailingSession())
+
+    with pytest.raises(ToolError) as raised:
+        await server.call_tool("list_tabs", {})
+
+    # MCPServer converts this raised ToolError to an is_error result and
+    # returns its text, including the anticipated CDP failure detail.
+    assert str(raised.value) == ("Error executing tool list_tabs: browser session is not started")
+
+
+def test_serve_rejects_remote_cdp_origin_without_explicit_allow_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("CDP_BUDDY_ALLOW_REMOTE_CDP_ORIGIN", raising=False)
+
+    with pytest.raises(CDPError, match="loopback"):
+        serve("http://192.168.1.20:9222")
+
+
+def test_serve_accepts_remote_cdp_origin_only_with_explicit_allow_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CDP_BUDDY_ALLOW_REMOTE_CDP_ORIGIN", "1")
+    constructed: list[str] = []
+    real_session = CDPBrowserSession
+    servers: list[Any] = []
+
+    def recording_session(origin: str | None = None, **kwargs: Any) -> Any:
+        constructed.append(f"{origin}:{kwargs}")
+        return real_session()
+
+    async def recording_run_server(server: Any, session: Any) -> None:
+        servers.append(server)
+
+    monkeypatch.setattr(
+        "cdp_buddy.mcp.server.CDPBrowserSession",
+        recording_session,
+    )
+    monkeypatch.setattr(
+        "cdp_buddy.mcp.server.run_server",
+        recording_run_server,
+    )
+
+    serve("http://192.168.1.20:9222")
+
+    assert constructed == [
+        "http://192.168.1.20:9222:{'allow_remote_origin': True}",
+    ]
+    assert servers
 
 
 @pytest.mark.asyncio

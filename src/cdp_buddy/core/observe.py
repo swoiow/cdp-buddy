@@ -16,6 +16,7 @@ from typing import Any
 
 from cdp_buddy.cdp import CDPError
 from cdp_buddy.core.contracts import (
+    ConsoleIssue,
     NetworkRequestPage,
     NetworkRequestSummary,
     ObservationCommandResult,
@@ -34,6 +35,7 @@ _DOMAIN_COMMANDS: dict[str, tuple[str, str]] = {
     "network": ("Network.enable", "Network.disable"),
     "page": ("Page.enable", "Page.disable"),
     "runtime": ("Runtime.enable", "Runtime.disable"),
+    "log": ("Log.enable", "Log.disable"),
 }
 
 
@@ -121,14 +123,10 @@ class _NetworkAggregator:
         elif event.method == "Network.dataReceived":
             summary = replace(
                 summary,
-                encoded_data_length=summary.encoded_data_length
-                + _optional_int(params.get("encodedDataLength"))
-                if params.get("encodedDataLength") is not None
-                else summary.encoded_data_length,
-                decoded_data_length=summary.decoded_data_length
-                + _optional_int(params.get("dataLength"))
-                if params.get("dataLength") is not None
-                else summary.decoded_data_length,
+                encoded_data_length=(summary.encoded_data_length or 0)
+                + (_optional_int(params.get("encodedDataLength")) or 0),
+                decoded_data_length=(summary.decoded_data_length or 0)
+                + (_optional_int(params.get("dataLength")) or 0),
             )
         elif event.method == "Network.loadingFinished":
             summary = replace(
@@ -219,6 +217,7 @@ class ObservationCenter:
             self.settings.max_returned_requests,
         )
         self._next_seq = 1
+        self._issues: dict[str, list[ConsoleIssue]] = {}
         tabs.on_event(self.record)
 
     @traced
@@ -233,19 +232,28 @@ class ObservationCenter:
             raise ObservationCenterError("at least one observation domain is required")
 
         session = self.sessions.get(target_id)
-        if session is None or not self.tabs.sessions.get(target_id):
+        live_session_id = self.tabs.sessions.get(target_id)
+        if live_session_id is None:
             attached = await self.tabs.attach_tab(target_id)
-            session_id = attached.session_id
-            if session_id is None:
+            live_session_id = attached.session_id
+            if live_session_id is None:
                 raise ObservationCenterError("attach did not return a session id")
-        else:
-            session_id = session.session_id
+        session_id = live_session_id
+        # A replaced sessionId means the old enables died with the old
+        # session; re-enable everything this observation owns.
+        session_replaced = session is not None and session.session_id != session_id
 
         for domain in normalized:
-            if session is not None and domain in session.domains:
+            if session is not None and domain in session.domains and not session_replaced:
                 continue
             enable_method, _ = _DOMAIN_COMMANDS[domain]
             await self.tabs.send_to_tab(session_id, enable_method, {})
+        if session_replaced and session is not None:
+            for domain in session.domains:
+                if domain in normalized:
+                    continue
+                enable_method, _ = _DOMAIN_COMMANDS[domain]
+                await self.tabs.send_to_tab(session_id, enable_method, {})
 
         new_domains = tuple(
             domain for domain in normalized if session is None or domain not in session.domains
@@ -282,17 +290,20 @@ class ObservationCenter:
                 "domains were not enabled by this observation: " + ", ".join(sorted(unknown))
             )
 
+        live_session_id = self.tabs.sessions.get(target_id)
         disabled: list[str] = []
         for domain in normalized:
-            _, disable_method = _DOMAIN_COMMANDS[domain]
-            await self.tabs.send_to_tab(session.session_id, disable_method, {})
+            if live_session_id is not None:
+                _, disable_method = _DOMAIN_COMMANDS[domain]
+                await self.tabs.send_to_tab(live_session_id, disable_method, {})
+            # No live session: enables died with it; local cleanup is enough.
             disabled.append(domain)
 
         remaining = tuple(domain for domain in session.domains if domain not in normalized)
         if remaining:
             self.sessions[target_id] = ObservationSession(
                 target_id=target_id,
-                session_id=session.session_id,
+                session_id=live_session_id or session.session_id,
                 domains=remaining,
                 created_at=session.created_at,
             )
@@ -310,6 +321,57 @@ class ObservationCenter:
         seq = self._next_seq
         self._next_seq += 1
         self._network.apply(event, seq)
+        issue = _console_issue(event)
+        if issue is not None:
+            bucket = self._issues.setdefault(event.target_id, [])
+            bucket.append(issue)
+            del bucket[:-100]
+
+    def is_observing(self, target_id: str, domain: str) -> bool:
+        session = self.sessions.get(target_id)
+        return session is not None and domain in session.domains
+
+    def network_inflight(self, target_id: str) -> int:
+        """Requests started but not finished/failed/canceled."""
+        if target_id not in self.sessions:
+            return 0
+        page = self._network.query(target_id=target_id, limit=500)
+        return sum(
+            1
+            for request in page.requests
+            if request.status is None and not request.failed and not request.canceled
+        )
+
+    def list_console_issues(
+        self,
+        target_id: str,
+        *,
+        limit: int = 20,
+    ) -> tuple[ConsoleIssue, ...]:
+        """Return recent console errors/warnings and exceptions for a tab."""
+        return tuple(self._issues.get(target_id, [])[-max(0, limit) :])
+
+    def failed_requests(
+        self,
+        target_id: str,
+        *,
+        limit: int = 20,
+    ) -> tuple[dict[str, Any], ...]:
+        """Return compact failed/4xx-5xx request projections for a tab."""
+        if target_id not in self.sessions:
+            return ()
+        page = self._network.query(target_id=target_id, limit=100)
+        failed = [
+            {
+                "url": request.url,
+                "method": request.method,
+                "status": request.status,
+                "failed": request.failed,
+            }
+            for request in page.requests
+            if request.failed or (request.status is not None and request.status >= 400)
+        ]
+        return tuple(failed[-max(0, limit) :])
 
     @traced
     def list_network_requests(
@@ -350,4 +412,34 @@ class ObservationCenter:
     async def stop(self) -> None:
         """Disable all observation domains; tab attachment remains untouched."""
         for target_id in list(self.sessions):
-            await self.stop_observing_tab(target_id)
+            try:
+                await self.stop_observing_tab(target_id)
+            except CDPError:
+                self.sessions.pop(target_id, None)
+
+
+def _console_issue(event: TabEvent) -> ConsoleIssue | None:
+    """Project console/log/exception events to one bounded issue, if severe."""
+    params = event.params or {}
+    if event.method == "Runtime.consoleAPICalled":
+        level = str(params.get("type", ""))
+        if level not in {"error", "warning", "assert"}:
+            return None
+        parts = [
+            str(arg.get("value", arg.get("description", "")))
+            for arg in params.get("args", [])
+            if isinstance(arg, dict)
+        ]
+        return ConsoleIssue(level=level, text=" ".join(parts)[:500], source="console")
+    if event.method == "Runtime.exceptionThrown":
+        details = params.get("exceptionDetails") or {}
+        exception = details.get("exception") or {}
+        text = str(exception.get("description") or details.get("text") or "exception")
+        return ConsoleIssue(level="error", text=text[:500], source="exception")
+    if event.method == "Log.entryAdded":
+        entry = params.get("entry") or {}
+        level = str(entry.get("level", ""))
+        if level not in {"error", "warning"}:
+            return None
+        return ConsoleIssue(level=level, text=str(entry.get("text", ""))[:500], source="log")
+    return None

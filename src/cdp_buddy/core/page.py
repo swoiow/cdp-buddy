@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import json
 import math
 from typing import Any
+
+from cells import json
 
 from cdp_buddy.cdp import CDPError
 from cdp_buddy.core.contracts import (
@@ -54,6 +55,13 @@ class PageDriver:
             poll_interval,
         )
 
+    # Probe returns href + readyState + timeOrigin so navigate can tell the
+    # new document apart from the old one still reporting "complete".
+    _NAVIGATION_PROBE = (
+        "({href: location.href, readyState: document.readyState,"
+        " timeOrigin: performance.timeOrigin})"
+    )
+
     @traced
     async def navigate(
         self,
@@ -62,19 +70,48 @@ class PageDriver:
         *,
         timeout: float = 15.0,
     ) -> dict[str, Any]:
-        """Navigate a tab and wait until its document has loaded."""
+        """Navigate a tab and wait until the new document has loaded.
+
+        ``timeout`` is in seconds (0.01-60). A Page.navigate ``errorText``
+        (e.g. net::ERR_NAME_NOT_RESOLVED) raises instead of reporting
+        success against the previous page.
+        """
+        self._validate_poll_contract(timeout, None)
         await self.tabs.send_to_tab(session_id, "Page.enable", {})
+        before = await self._navigation_state(session_id)
         result = await self.tabs.send_to_tab(
             session_id,
             "Page.navigate",
             {"url": url},
         )
-        await self.wait_for_expression(
-            session_id,
-            "document.readyState === 'complete'",
-            timeout=timeout,
+        error_text = result.get("errorText")
+        if error_text:
+            raise PageDriverError(f"navigation to {url} failed: {error_text}")
+        deadline = asyncio.get_running_loop().time() + timeout
+        last_state: dict[str, Any] | None = None
+        while asyncio.get_running_loop().time() < deadline:
+            last_state = await self._navigation_state(session_id)
+            if last_state is not None and last_state.get("readyState") == "complete":
+                moved = before is None or (
+                    last_state.get("href") != before.get("href")
+                    or last_state.get("timeOrigin") != before.get("timeOrigin")
+                )
+                if moved:
+                    return result
+            await asyncio.sleep(self.default_poll_interval)
+        raise PageDriverError(
+            f"navigation to {url} did not complete within {timeout} seconds"
+            f" (last state: {last_state})"
         )
-        return result
+
+    async def _navigation_state(self, session_id: str) -> dict[str, Any] | None:
+        try:
+            value = await self.evaluate(session_id, self._NAVIGATION_PROBE, await_promise=False)
+        except PageDriverError:
+            # Execution context is torn down mid-navigation; that is a
+            # transition signal, not a failure.
+            return None
+        return value if isinstance(value, dict) else None
 
     @traced
     async def evaluate(
@@ -276,7 +313,8 @@ class PageDriver:
                 "(() => { const nodes = Array.from("
                 f"document.querySelectorAll({encoded_selector}));"
                 f"return {{engine:'css',nodeCount:nodes.length,"
-                f"nodes:nodes.slice(0,{limit}).map((node,i)=>({{{node_projection}}})}}; }})()"
+                f"nodes:nodes.slice(0,{limit}).map((node,i)=>({{{node_projection}}}))}};"
+                " })()"
             )
         return (
             "(() => { const result = document.evaluate("
@@ -285,7 +323,8 @@ class PageDriver:
             "const nodes = [];"
             "for (let i=0;i<result.snapshotLength;i++) nodes.push(result.snapshotItem(i));"
             f"return {{engine:'xpath',nodeCount:result.snapshotLength,"
-            f"nodes:nodes.slice(0,{limit}).map((node,i)=>({{{node_projection}}})}}; }})()"
+            f"nodes:nodes.slice(0,{limit}).map((node,i)=>({{{node_projection}}}))}};"
+            " })()"
         )
 
     @staticmethod

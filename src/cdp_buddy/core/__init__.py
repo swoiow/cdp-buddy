@@ -13,6 +13,10 @@ from cdp_buddy.core.contracts import (
     DomSearchError,
     DomSearchNode,
     DomSearchResult,
+    FillFormResult,
+    InputActionResult,
+    PageDigest,
+    RunStepsResult,
     ScriptEvaluationResult,
     ScriptExceptionSummary,
     ScriptStackFrame,
@@ -23,6 +27,8 @@ from cdp_buddy.core.contracts import (
 )
 from cdp_buddy.core.cookies import CookieManager, CookieManagerSettings
 from cdp_buddy.core.dom_query import DomQueryEngine, DomQuerySettings
+from cdp_buddy.core.input import InputDriver, InputDriverError
+from cdp_buddy.core.scenario import ScenarioDriver, ScenarioError
 from cdp_buddy.core.tabs import TabManager
 
 
@@ -42,6 +48,14 @@ __all__ = [
     "DomSearchError",
     "DomSearchNode",
     "DomSearchResult",
+    "FillFormResult",
+    "InputActionResult",
+    "InputDriver",
+    "PageDigest",
+    "RunStepsResult",
+    "ScenarioDriver",
+    "ScenarioError",
+    "InputDriverError",
     "ScriptEvaluationResult",
     "ScriptExceptionSummary",
     "ScriptStackFrame",

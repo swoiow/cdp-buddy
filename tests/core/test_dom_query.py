@@ -14,28 +14,15 @@ SNAPSHOT: dict = {
             "documentURL": 0,
             "title": 1,
             "frameId": 2,
-            "layout": {
-                "layoutTreeNodes": [
-                    {
-                        "domNodeIndex": 4,
-                        "layoutText": "Click",
-                    }
-                ]
-            },
+            "layout": {"nodeIndex": [4], "text": [8]},
             "nodes": {
+                "parentIndex": [-1, 0, 0, 1, 0],
                 "nodeType": [9, 1, 1, 3, 1],
                 "nodeName": [3, 4, 5, 6, 5],
-                "nodeValue": [
-                    [1, 7],
-                    [3, 8],
-                ],
+                "nodeValue": [-1, -1, -1, 7, -1],
                 "backendNodeId": [1, 2, 3, 4, 5],
-                "attributes": [
-                    [1, [[9, 10], [11, 12]]],
-                    [4, [[13, 14]]],
-                ],
+                "attributes": [[], [9, 10, 11, 12], [], [], [13, 14]],
                 "isClickable": {"index": [4]},
-                "children": [[0, [1, 4]]],
             },
         },
     ],
@@ -66,19 +53,13 @@ FORM_SNAPSHOT: dict = {
             "frameId": 2,
             "layout": {},
             "nodes": {
+                "parentIndex": [-1, 0, 1, 1],
                 "nodeType": [9, 1, 3, 1],
                 "nodeName": [3, 4, 5, 7],
-                "nodeValue": [[2, 7]],
+                "nodeValue": [-1, -1, 6, -1],
                 "backendNodeId": [1, 2, 3, 4],
-                "attributes": [
-                    [1, [[8, 9], [10, 11]]],
-                    [3, [[12, 13], [14, 15], [16, 17]]],
-                ],
+                "attributes": [[], [8, 9, 10, 11], [], [12, 13, 14, 15, 16, 17]],
                 "isClickable": {"index": []},
-                "children": [
-                    [0, [1]],
-                    [1, [2, 3]],
-                ],
             },
         },
     ],
@@ -165,7 +146,7 @@ def test_capture_params_request_dom_rects_by_default() -> None:
     assert params["computedStyles"] == []
 
 
-def test_engine_accepts_new_chrome_three_field_attribute_rows() -> None:
+def test_engine_resolves_flat_attribute_rows_by_node_index() -> None:
     engine = DomQueryEngine()
     snapshot = {
         "documents": [
@@ -173,12 +154,12 @@ def test_engine_accepts_new_chrome_three_field_attribute_rows() -> None:
                 "documentURL": 0,
                 "title": 1,
                 "nodes": {
-                    "nodeType": [1],
-                    "nodeName": [2],
-                    "backendNodeId": [10],
-                    "attributes": [[0, [[3, 4]], None]],
-                    "nodeValue": [],
-                    "children": [],
+                    "parentIndex": [-1, 0],
+                    "nodeType": [9, 1],
+                    "nodeName": [2, 2],
+                    "backendNodeId": [9, 10],
+                    "attributes": [[], [3, 4]],
+                    "nodeValue": [-1, -1],
                     "isClickable": {"index": []},
                 },
                 "layout": {},
@@ -243,11 +224,11 @@ def test_engine_returns_bounded_text_summary() -> None:
     assert len(summaries) == 1
     assert summaries[0].document_url == "https://example.test/login"
     assert summaries[0].title == "Login"
-    assert summaries[0].text == "INPUT"
+    assert summaries[0].text == "Email"
     assert summaries[0].total_text_length == 5
 
     bounded = engine.list_text_summary(indexes, max_length=4)
-    assert bounded[0].text == "INPU"
+    assert bounded[0].text == "Emai"
     assert bounded[0].total_text_length == 5
 
 

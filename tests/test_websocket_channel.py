@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from dataclasses import replace
 from typing import Any
+
+from cells import json
 
 from cdp_buddy.cdp import TargetInfo
 from cdp_buddy.panel.app import DevToolService, app, settings

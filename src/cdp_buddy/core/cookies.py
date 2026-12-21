@@ -50,7 +50,10 @@ class CookieManager:
 
         Args:
             browser_context_id: Optional Chrome browser context.
-            domains: Optional exact-domain allowlist filter.
+            domains: Optional domain allowlist filter. Each entry may be an
+                exact host (``www.example.com``), a leading-dot domain
+                (``.example.com``), or a registrable domain (``example.com``);
+                the latter two also match subdomains.
             include_values: Explicit opt-in to return cookie values.
         """
         params: dict[str, Any] = {}
@@ -61,11 +64,15 @@ class CookieManager:
         if not isinstance(cookies, list):
             raise CookieManagerError("Storage.getCookies returned malformed cookies")
 
-        allowed_domains = {domain.lower() for domain in domains or ()}
+        allowed_domains = {domain.lower().lstrip(".") for domain in domains or () if domain}
         records: list[Any] = []
         for raw in cookies:
             metadata = self._metadata_from_raw(raw)
-            if allowed_domains and metadata.domain.lower() not in allowed_domains:
+            cookie_domain = metadata.domain.lower().lstrip(".")
+            if allowed_domains and not any(
+                cookie_domain == allowed or cookie_domain.endswith("." + allowed)
+                for allowed in allowed_domains
+            ):
                 continue
             if include_values:
                 records.append(CookieRecord(metadata=metadata, value=str(raw.get("value", ""))))
