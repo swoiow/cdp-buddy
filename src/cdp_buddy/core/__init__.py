@@ -5,6 +5,7 @@ from cdp_buddy.core.chrome_launcher import ChromeLaunchError, ChromeLauncher
 from cdp_buddy.core.contracts import (
     ChromeCandidate,
     ChromeDiscoveryResult,
+    ContractDTO,
     CookieMetadata,
     CookieMutationResult,
     CookieRecord,

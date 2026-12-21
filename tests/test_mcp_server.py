@@ -13,6 +13,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from cdp_buddy.cdp import CDPError
 from cdp_buddy.core.chrome_discovery import ChromeDiscovery
 from cdp_buddy.core.chrome_launcher import ChromeLauncher
+from cdp_buddy.core.contracts import ContractDTO, ObservationCommandResult
 from cdp_buddy.core.dom_query import DomQueryEngine, DomQuerySettings
 from cdp_buddy.mcp.server import (
     CDPBrowserSession,
@@ -104,7 +105,7 @@ class ChromeDiscoveryForTest(ChromeDiscovery):
 
 
 @dataclass(frozen=True, slots=True)
-class _LaunchResultStub:
+class _LaunchResultStub(ContractDTO):
     port: int
     executable: str = "C:/chrome/chrome.exe"
     profile_dir: str = "C:/Users/user/.cdp-buddy-profile"
@@ -367,25 +368,25 @@ class _DomStub:
 
 
 class _ObserveStub:
-    async def observe_tab(self, target_id: str, domains: list[str]) -> dict[str, Any]:
-        return {
-            "targetId": target_id,
-            "domains": tuple(domains),
-            "action": "started",
-            "success": True,
-        }
+    async def observe_tab(self, target_id: str, domains: list[str]) -> Any:
+        return ObservationCommandResult(
+            target_id=target_id,
+            domains=tuple(domains),
+            action="started",
+            success=True,
+        )
 
     async def stop_observing_tab(
         self,
         target_id: str,
         domains: list[str] | None = None,
-    ) -> dict[str, Any]:
-        return {
-            "targetId": target_id,
-            "domains": tuple(domains or ()),
-            "action": "stopped",
-            "success": True,
-        }
+    ) -> Any:
+        return ObservationCommandResult(
+            target_id=target_id,
+            domains=tuple(domains or ()),
+            action="stopped",
+            success=True,
+        )
 
     def list_network_requests(
         self,
@@ -406,7 +407,7 @@ class _ObserveStub:
 
 
 @dataclass(frozen=True, slots=True)
-class _NetworkRequestStub:
+class _NetworkRequestStub(ContractDTO):
     request_id: str
     target_id: str
     first_seq: int
@@ -414,14 +415,14 @@ class _NetworkRequestStub:
 
 
 @dataclass(frozen=True, slots=True)
-class _NetworkPageStub:
+class _NetworkPageStub(ContractDTO):
     requests: tuple[_NetworkRequestStub, ...]
     total_matching: int
     next_since_seq: int | None
 
 
 @dataclass(frozen=True, slots=True)
-class _LinkStub:
+class _LinkStub(ContractDTO):
     node_index: int = 1
     href: str = "https://link.test"
     text: str | None = "Link text"
@@ -432,7 +433,7 @@ class _LinkStub:
 
 
 @dataclass(frozen=True, slots=True)
-class _FormStub:
+class _FormStub(ContractDTO):
     node_index: int = 2
     action: str | None = "https://example.test/submit"
     method: str = "post"
@@ -441,20 +442,20 @@ class _FormStub:
 
 
 @dataclass(frozen=True, slots=True)
-class _SemanticResult:
+class _SemanticResult(ContractDTO):
     items: tuple[Any, ...]
     total_matches: int
     document_urls: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
-class _SnapshotIndexStub:
+class _SnapshotIndexStub(ContractDTO):
     document_url: str = "https://example.test"
     title: str | None = "Example"
 
 
 @dataclass(frozen=True, slots=True)
-class _TextSummaryStub:
+class _TextSummaryStub(ContractDTO):
     document_url: str
     title: str | None
     text: str
@@ -462,7 +463,7 @@ class _TextSummaryStub:
 
 
 @dataclass(frozen=True, slots=True)
-class _A11yNodeStub:
+class _A11yNodeStub(ContractDTO):
     node_id: str
     role: str
     name: str | None = None
@@ -474,14 +475,14 @@ class _A11yNodeStub:
 
 
 @dataclass(frozen=True, slots=True)
-class _A11yResultStub:
+class _A11yResultStub(ContractDTO):
     document_url: str
     nodes: tuple[_A11yNodeStub, ...]
     total_nodes: int
 
 
 @dataclass(frozen=True, slots=True)
-class _SearchNodeStub:
+class _SearchNodeStub(ContractDTO):
     index: int
     tag_name: str
     id: str = ""
@@ -494,7 +495,7 @@ class _SearchNodeStub:
 
 
 @dataclass(frozen=True, slots=True)
-class _SearchResultStub:
+class _SearchResultStub(ContractDTO):
     selector: str
     engine: str
     nodes: tuple[_SearchNodeStub, ...]
@@ -502,13 +503,13 @@ class _SearchResultStub:
 
 
 @dataclass(frozen=True, slots=True)
-class _ScriptEvaluationResultStub:
+class _ScriptEvaluationResultStub(ContractDTO):
     value: Any = None
     error: Any = None
 
 
 @dataclass(frozen=True, slots=True)
-class _SelectorWaitResultStub:
+class _SelectorWaitResultStub(ContractDTO):
     found: bool
     selector: str
     engine: str

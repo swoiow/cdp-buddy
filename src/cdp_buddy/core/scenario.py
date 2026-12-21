@@ -343,11 +343,7 @@ class ScenarioDriver:
         return ExtractListResult(selector=selector, count=len(value), items=tuple(value))
 
     async def _wait_network_idle(
-        self,
-        session_id: str,
-        *,
-        timeout: float,
-        quiet: float = 0.5,
+        self, session_id: str, *, timeout: float, quiet: float = 0.5
     ) -> None:
         """Wait until no in-flight requests for a quiet window."""
         import asyncio
@@ -373,11 +369,7 @@ class ScenarioDriver:
         raise ScenarioError(f"network not idle within {timeout}s")
 
     async def _fill_field(
-        self,
-        session_id: str,
-        selector: str,
-        value: str,
-        query_type: str,
+        self, session_id: str, selector: str, value: str, query_type: str
     ) -> None:
         # <select> cannot be typed into; set value + fire change in page.
         encoded_selector = json.dumps(selector)
@@ -422,12 +414,7 @@ class ScenarioDriver:
             )
         return str(action)
 
-    async def _run_step(
-        self,
-        session_id: str,
-        action: str,
-        step: dict[str, Any],
-    ) -> str | None:
+    async def _run_step(self, session_id: str, action: str, step: dict[str, Any]) -> str | None:
         timeout = float(step.get("timeout", 10.0))
         if action == "navigate":
             result = await self.page.navigate(session_id, str(step.get("url", "")), timeout=timeout)

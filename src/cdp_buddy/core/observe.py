@@ -342,21 +342,11 @@ class ObservationCenter:
             if request.status is None and not request.failed and not request.canceled
         )
 
-    def list_console_issues(
-        self,
-        target_id: str,
-        *,
-        limit: int = 20,
-    ) -> tuple[ConsoleIssue, ...]:
+    def list_console_issues(self, target_id: str, *, limit: int = 20) -> tuple[ConsoleIssue, ...]:
         """Return recent console errors/warnings and exceptions for a tab."""
         return tuple(self._issues.get(target_id, [])[-max(0, limit) :])
 
-    def failed_requests(
-        self,
-        target_id: str,
-        *,
-        limit: int = 20,
-    ) -> tuple[dict[str, Any], ...]:
+    def failed_requests(self, target_id: str, *, limit: int = 20) -> tuple[dict[str, Any], ...]:
         """Return compact failed/4xx-5xx request projections for a tab."""
         if target_id not in self.sessions:
             return ()

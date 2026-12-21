@@ -10,9 +10,44 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from cells.json.utils import JsonSerializable
+
+
+class ContractDTO(JsonSerializable):
+    """Base for AI-facing DTOs; owns the wire-shape guarantee.
+
+    cells-json's JsonSerializable.to_dict reads __dict__, which slots
+    dataclasses do not have, so the shaping lives here instead: field
+    names become camelCase, the cookie ``metadata`` wrapper is dropped,
+    and nested DTOs/containers convert recursively. Serialization
+    itself (to_json) stays with cells-json's UniversalSerializer.
+    """
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            _snake_to_camel(name): _contract_value(getattr(self, name))
+            for name in self.__dataclass_fields__  # type: ignore[attr-defined]
+            if name != "metadata"
+        }
+
+
+def _snake_to_camel(value: str) -> str:
+    head, *tail = value.split("_")
+    return head + "".join(part.title() for part in tail)
+
+
+def _contract_value(value: Any) -> Any:
+    if isinstance(value, ContractDTO):
+        return value.to_dict()
+    if isinstance(value, dict):
+        return {key: _contract_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_contract_value(item) for item in value]
+    return value
+
 
 @dataclass(frozen=True, slots=True)
-class TabSummary:
+class TabSummary(ContractDTO):
     """Public identity of a browser tab target."""
 
     target_id: str
@@ -24,7 +59,7 @@ class TabSummary:
 
 
 @dataclass(frozen=True, slots=True)
-class TabCommandResult:
+class TabCommandResult(ContractDTO):
     """Result of a tab mutation command."""
 
     target_id: str
@@ -33,7 +68,7 @@ class TabCommandResult:
 
 
 @dataclass(frozen=True, slots=True)
-class ChromeCandidate:
+class ChromeCandidate(ContractDTO):
     """One locally discovered Chrome-compatible executable candidate."""
 
     path: str
@@ -42,7 +77,7 @@ class ChromeCandidate:
 
 
 @dataclass(frozen=True, slots=True)
-class ChromeDiscoveryResult:
+class ChromeDiscoveryResult(ContractDTO):
     """Result of local Chrome discovery.
 
     The suggested profile directory is advisory only. Creating the directory
@@ -56,7 +91,7 @@ class ChromeDiscoveryResult:
 
 
 @dataclass(frozen=True, slots=True)
-class ChromeLaunchResult:
+class ChromeLaunchResult(ContractDTO):
     """Result of starting a dedicated Chrome debugging instance."""
 
     executable: str
@@ -70,7 +105,7 @@ class ChromeLaunchResult:
 
 
 @dataclass(frozen=True, slots=True)
-class TabEvent:
+class TabEvent(ContractDTO):
     """A protocol event attributed to one attached tab."""
 
     target_id: str
@@ -80,7 +115,7 @@ class TabEvent:
 
 
 @dataclass(frozen=True, slots=True)
-class ObservationSession:
+class ObservationSession(ContractDTO):
     """Semantic observation state for one attached tab.
 
     Domains are capability names, not raw CDP domain names. The observation
@@ -94,7 +129,7 @@ class ObservationSession:
 
 
 @dataclass(frozen=True, slots=True)
-class ObservationCommandResult:
+class ObservationCommandResult(ContractDTO):
     """Result of starting or stopping semantic observation."""
 
     target_id: str
@@ -104,7 +139,7 @@ class ObservationCommandResult:
 
 
 @dataclass(frozen=True, slots=True)
-class NetworkRequestSummary:
+class NetworkRequestSummary(ContractDTO):
     """Bounded, request-level projection of Network.* lifecycle events."""
 
     request_id: str
@@ -124,7 +159,7 @@ class NetworkRequestSummary:
 
 
 @dataclass(frozen=True, slots=True)
-class CookieMetadata:
+class CookieMetadata(ContractDTO):
     """Non-sensitive representation of a browser cookie."""
 
     name: str
@@ -139,7 +174,7 @@ class CookieMetadata:
 
 
 @dataclass(frozen=True, slots=True)
-class CookieRecord:
+class CookieRecord(ContractDTO):
     """Full cookie representation, including its value.
 
     Upper layers must explicitly request this shape; metadata-only output is
@@ -151,7 +186,7 @@ class CookieRecord:
 
 
 @dataclass(frozen=True, slots=True)
-class CookieMutationResult:
+class CookieMutationResult(ContractDTO):
     """Result of setting or deleting cookies."""
 
     changed: bool
@@ -159,7 +194,7 @@ class CookieMutationResult:
 
 
 @dataclass(frozen=True, slots=True)
-class DomQueryNode:
+class DomQueryNode(ContractDTO):
     """A semantic node extracted from a DOM snapshot."""
 
     node_index: int
@@ -188,7 +223,7 @@ class DomQueryNode:
 
 
 @dataclass(frozen=True, slots=True)
-class DomQueryResult:
+class DomQueryResult(ContractDTO):
     """A bounded, semantic result for a DOM query."""
 
     document_url: str
@@ -198,7 +233,7 @@ class DomQueryResult:
 
 
 @dataclass(frozen=True, slots=True)
-class DomSearchNode:
+class DomSearchNode(ContractDTO):
     """One bounded node projection from a native selector search."""
 
     index: int
@@ -213,7 +248,7 @@ class DomSearchNode:
 
 
 @dataclass(frozen=True, slots=True)
-class DomSearchError:
+class DomSearchError(ContractDTO):
     """Structured failure for one DOM selector search stage."""
 
     stage: str
@@ -224,7 +259,7 @@ class DomSearchError:
 
 
 @dataclass(frozen=True, slots=True)
-class DomSearchResult:
+class DomSearchResult(ContractDTO):
     """A bounded CSS/XPath selector search result.
 
     The search executes in the page via document.querySelectorAll or
@@ -240,7 +275,7 @@ class DomSearchResult:
 
 
 @dataclass(frozen=True, slots=True)
-class DomLink:
+class DomLink(ContractDTO):
     """A link extracted from a DOM snapshot."""
 
     node_index: int
@@ -253,7 +288,7 @@ class DomLink:
 
 
 @dataclass(frozen=True, slots=True)
-class DomForm:
+class DomForm(ContractDTO):
     """A form extracted from a DOM snapshot."""
 
     node_index: int
@@ -264,7 +299,7 @@ class DomForm:
 
 
 @dataclass(frozen=True, slots=True)
-class DomFormField:
+class DomFormField(ContractDTO):
     """A form control extracted from a DOM snapshot."""
 
     node_index: int
@@ -277,7 +312,7 @@ class DomFormField:
 
 
 @dataclass(frozen=True, slots=True)
-class DomTextSummary:
+class DomTextSummary(ContractDTO):
     """A bounded textual view of one snapshot document."""
 
     document_url: str
@@ -287,7 +322,7 @@ class DomTextSummary:
 
 
 @dataclass(frozen=True, slots=True)
-class AccessibilityNode:
+class AccessibilityNode(ContractDTO):
     """A bounded semantic node from the accessibility tree."""
 
     node_id: str
@@ -301,7 +336,7 @@ class AccessibilityNode:
 
 
 @dataclass(frozen=True, slots=True)
-class AccessibilityTreeResult:
+class AccessibilityTreeResult(ContractDTO):
     """A bounded accessibility-tree view for one document."""
 
     document_url: str
@@ -310,7 +345,7 @@ class AccessibilityTreeResult:
 
 
 @dataclass(frozen=True, slots=True)
-class DomSemanticResult:
+class DomSemanticResult(ContractDTO):
     """A bounded semantic view over one or more snapshot documents."""
 
     items: tuple[Any, ...]
@@ -319,7 +354,7 @@ class DomSemanticResult:
 
 
 @dataclass(frozen=True, slots=True)
-class NetworkRequestPage:
+class NetworkRequestPage(ContractDTO):
     """One bounded page of aggregated network requests."""
 
     requests: tuple[NetworkRequestSummary, ...]
@@ -328,7 +363,7 @@ class NetworkRequestPage:
 
 
 @dataclass(frozen=True, slots=True)
-class ScriptEvaluationResult:
+class ScriptEvaluationResult(ContractDTO):
     """Result of one JavaScript evaluation.
 
     `error` is a bounded exception summary. It deliberately does not expose
@@ -340,7 +375,7 @@ class ScriptEvaluationResult:
 
 
 @dataclass(frozen=True, slots=True)
-class ScriptExceptionSummary:
+class ScriptExceptionSummary(ContractDTO):
     """Bounded summary of a Runtime.evaluate exception."""
 
     message: str
@@ -352,7 +387,7 @@ class ScriptExceptionSummary:
 
 
 @dataclass(frozen=True, slots=True)
-class ScriptStackFrame:
+class ScriptStackFrame(ContractDTO):
     """One bounded stack frame from a JavaScript exception."""
 
     function_name: str
@@ -362,7 +397,7 @@ class ScriptStackFrame:
 
 
 @dataclass(frozen=True, slots=True)
-class SelectorWaitResult:
+class SelectorWaitResult(ContractDTO):
     """Result of a bounded CSS/XPath selector wait."""
 
     found: bool
@@ -374,7 +409,7 @@ class SelectorWaitResult:
 
 
 @dataclass(frozen=True, slots=True)
-class InputActionResult:
+class InputActionResult(ContractDTO):
     """Result of one trusted Input-domain action on a tab."""
 
     action: str
@@ -386,7 +421,7 @@ class InputActionResult:
 
 
 @dataclass(frozen=True, slots=True)
-class PageDigest:
+class PageDigest(ContractDTO):
     """One bounded observation: page state plus actionable surface.
 
     Links/forms/actionable entries are already token-trimmed projections
@@ -406,7 +441,7 @@ class PageDigest:
 
 
 @dataclass(frozen=True, slots=True)
-class StepResult:
+class StepResult(ContractDTO):
     """Compact per-step outcome inside a scenario sequence."""
 
     index: int
@@ -416,7 +451,7 @@ class StepResult:
 
 
 @dataclass(frozen=True, slots=True)
-class RunStepsResult:
+class RunStepsResult(ContractDTO):
     """Scenario sequence outcome plus one final bounded digest."""
 
     steps: tuple[StepResult, ...]
@@ -425,7 +460,7 @@ class RunStepsResult:
 
 
 @dataclass(frozen=True, slots=True)
-class FillFormResult:
+class FillFormResult(ContractDTO):
     """Form-fill outcome plus one bounded digest of the resulting page."""
 
     filled: tuple[str, ...]
@@ -434,7 +469,7 @@ class FillFormResult:
 
 
 @dataclass(frozen=True, slots=True)
-class ConsoleIssue:
+class ConsoleIssue(ContractDTO):
     """One bounded console/log/exception projection entry."""
 
     level: str
@@ -443,7 +478,7 @@ class ConsoleIssue:
 
 
 @dataclass(frozen=True, slots=True)
-class DigestDiff:
+class DigestDiff(ContractDTO):
     """What changed between two page digests; unchanged parts omitted."""
 
     url: str | None = None
@@ -458,7 +493,7 @@ class DigestDiff:
 
 
 @dataclass(frozen=True, slots=True)
-class ExtractListResult:
+class ExtractListResult(ContractDTO):
     """Structured rows extracted from repeated elements in one call."""
 
     selector: str

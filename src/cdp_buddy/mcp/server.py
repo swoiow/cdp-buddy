@@ -105,13 +105,13 @@ class CDPBuddyTools:
         if connect:
             await self.session.connect()
             connected = self.session.client is not None
-        return _json(result) | {"connected": connected}
+        return (result).to_dict() | {"connected": connected}
 
     async def stop_chrome(self) -> dict[str, Any]:
         return self.session.launcher.stop()
 
     async def find_chrome(self) -> dict[str, Any]:
-        return _json(ChromeDiscovery().discover())
+        return (ChromeDiscovery().discover()).to_dict()
 
     async def browser_status(self) -> dict[str, Any]:
         return {
@@ -123,19 +123,19 @@ class CDPBuddyTools:
         return await self.session.connect()
 
     async def list_tabs(self) -> list[dict[str, Any]]:
-        return [_json(tab) for tab in self.session.require_tabs().list_tabs()]
+        return [(tab).to_dict() for tab in self.session.require_tabs().list_tabs()]
 
     async def create_tab(self, url: str = "about:blank") -> dict[str, Any]:
-        return _json(await self.session.require_tabs().create_tab(url=url))
+        return (await self.session.require_tabs().create_tab(url=url)).to_dict()
 
     async def activate_tab(self, target_id: str) -> dict[str, Any]:
-        return _json(await self.session.require_tabs().activate_tab(target_id))
+        return (await self.session.require_tabs().activate_tab(target_id)).to_dict()
 
     async def close_tab(self, target_id: str) -> dict[str, Any]:
-        return _json(await self.session.require_tabs().close_tab(target_id))
+        return (await self.session.require_tabs().close_tab(target_id)).to_dict()
 
     async def attach_tab(self, target_id: str) -> dict[str, Any]:
-        return _json(await self.session.require_tabs().attach_tab(target_id))
+        return (await self.session.require_tabs().attach_tab(target_id)).to_dict()
 
     async def list_tab_events(
         self,
@@ -163,14 +163,14 @@ class CDPBuddyTools:
         ]
 
     async def observe_tab(self, target_id: str, domains: list[str]) -> dict[str, Any]:
-        return _json(await self.session.require_observe().observe_tab(target_id, domains))
+        return (await self.session.require_observe().observe_tab(target_id, domains)).to_dict()
 
     async def stop_observing_tab(
-        self,
-        target_id: str,
-        domains: list[str] | None = None,
+        self, target_id: str, domains: list[str] | None = None
     ) -> dict[str, Any]:
-        return _json(await self.session.require_observe().stop_observing_tab(target_id, domains))
+        return (
+            await self.session.require_observe().stop_observing_tab(target_id, domains)
+        ).to_dict()
 
     async def list_network_requests(
         self,
@@ -192,7 +192,7 @@ class CDPBuddyTools:
             limit=limit,
         )
         return {
-            "requests": [_json(request) for request in page.requests],
+            "requests": [(request).to_dict() for request in page.requests],
             "totalMatching": page.total_matching,
             "nextSinceSeq": page.next_since_seq,
         }
@@ -239,11 +239,11 @@ class CDPBuddyTools:
         query_type: str = "css",
         limit: int = 100,
     ) -> dict[str, Any]:
-        return _json(
+        return (
             await self.session.require_page().search_dom(
                 session_id, selector, query_type=query_type, limit=limit
             )
-        )
+        ).to_dict()
 
     async def list_links(
         self,
@@ -258,7 +258,7 @@ class CDPBuddyTools:
             contains=contains,
             document_url=document_url,
         )
-        return _json(result)
+        return (result).to_dict()
 
     async def list_forms(
         self,
@@ -271,7 +271,7 @@ class CDPBuddyTools:
             indexes,
             document_url=document_url,
         )
-        return _json(result)
+        return (result).to_dict()
 
     async def extract_text_summary(
         self,
@@ -282,7 +282,7 @@ class CDPBuddyTools:
         dom = self.session.dom
         indexes = await self._capture_dom_snapshot(session_id)
         return [
-            _json(summary)
+            (summary).to_dict()
             for summary in dom.list_text_summary(
                 indexes,
                 document_url=document_url,
@@ -310,7 +310,7 @@ class CDPBuddyTools:
             document_url=selected_url,
             max_depth=max_depth,
         )
-        return _json(result)
+        return (result).to_dict()
 
     async def navigate_tab(
         self,
@@ -330,13 +330,13 @@ class CDPBuddyTools:
         expression: str,
         await_promise: bool = True,
     ) -> Any:
-        return _json(
+        return (
             await self.session.require_page().evaluate_script(
                 session_id,
                 expression,
                 await_promise=await_promise,
             )
-        )
+        ).to_dict()
 
     async def wait_for_expression(
         self,
@@ -360,7 +360,7 @@ class CDPBuddyTools:
         timeout: float = 10.0,
         poll_interval: float | None = None,
     ) -> dict[str, Any]:
-        return _json(
+        return (
             await self.session.require_page().wait_for_selector(
                 session_id,
                 selector,
@@ -368,7 +368,7 @@ class CDPBuddyTools:
                 timeout=timeout,
                 poll_interval=poll_interval,
             )
-        )
+        ).to_dict()
 
     async def capture_screenshot(
         self,
@@ -410,7 +410,7 @@ class CDPBuddyTools:
         button: str = "left",
         click_count: int = 1,
     ) -> dict[str, Any]:
-        return _json(
+        return (
             await self.session.require_input().click(
                 session_id,
                 selector=selector,
@@ -420,7 +420,7 @@ class CDPBuddyTools:
                 button=button,
                 click_count=click_count,
             )
-        )
+        ).to_dict()
 
     async def type_text(
         self,
@@ -429,11 +429,11 @@ class CDPBuddyTools:
         selector: str | None = None,
         query_type: str = "css",
     ) -> dict[str, Any]:
-        return _json(
+        return (
             await self.session.require_input().type_text(
                 session_id, text, selector=selector, query_type=query_type
             )
-        )
+        ).to_dict()
 
     async def press_key(
         self,
@@ -441,9 +441,9 @@ class CDPBuddyTools:
         key: str,
         modifiers: int = 0,
     ) -> dict[str, Any]:
-        return _json(
+        return (
             await self.session.require_input().press_key(session_id, key, modifiers=modifiers)
-        )
+        ).to_dict()
 
     async def scroll_tab(
         self,
@@ -455,7 +455,7 @@ class CDPBuddyTools:
         x: float | None = None,
         y: float | None = None,
     ) -> dict[str, Any]:
-        return _json(
+        return (
             await self.session.require_input().scroll(
                 session_id,
                 delta_x=delta_x,
@@ -465,7 +465,7 @@ class CDPBuddyTools:
                 x=x,
                 y=y,
             )
-        )
+        ).to_dict()
 
     async def page_digest(
         self,
@@ -475,7 +475,7 @@ class CDPBuddyTools:
         max_actionable: int = 30,
         observe: bool = True,
     ) -> dict[str, Any]:
-        return _json(
+        return (
             await self.session.require_scenario().page_digest(
                 session_id,
                 max_text=max_text,
@@ -483,7 +483,7 @@ class CDPBuddyTools:
                 max_actionable=max_actionable,
                 observe=observe,
             )
-        )
+        ).to_dict()
 
     async def run_steps(
         self,
@@ -492,14 +492,14 @@ class CDPBuddyTools:
         stop_on_error: bool = True,
         digest_mode: str = "full",
     ) -> dict[str, Any]:
-        return _json(
+        return (
             await self.session.require_scenario().run_steps(
                 session_id,
                 steps,
                 stop_on_error=stop_on_error,
                 digest_mode=digest_mode,
             )
-        )
+        ).to_dict()
 
     async def fill_form(
         self,
@@ -509,7 +509,7 @@ class CDPBuddyTools:
         wait_selector: str | None = None,
         timeout: float = 10.0,
     ) -> dict[str, Any]:
-        return _json(
+        return (
             await self.session.require_scenario().fill_form(
                 session_id,
                 fields,
@@ -517,7 +517,7 @@ class CDPBuddyTools:
                 wait_selector=wait_selector,
                 timeout=timeout,
             )
-        )
+        ).to_dict()
 
     async def click_and_wait(
         self,
@@ -528,7 +528,7 @@ class CDPBuddyTools:
         wait_expression: str | None = None,
         timeout: float = 10.0,
     ) -> dict[str, Any]:
-        return _json(
+        return (
             await self.session.require_scenario().click_and_wait(
                 session_id,
                 selector=selector,
@@ -537,7 +537,7 @@ class CDPBuddyTools:
                 wait_expression=wait_expression,
                 timeout=timeout,
             )
-        )
+        ).to_dict()
 
     async def extract_list(
         self,
@@ -547,7 +547,7 @@ class CDPBuddyTools:
         max_items: int = 50,
         max_text: int = 300,
     ) -> dict[str, Any]:
-        return _json(
+        return (
             await self.session.require_scenario().extract_list(
                 session_id,
                 selector=selector,
@@ -555,7 +555,7 @@ class CDPBuddyTools:
                 max_items=max_items,
                 max_text=max_text,
             )
-        )
+        ).to_dict()
 
     async def list_cookies(
         self,
@@ -568,18 +568,18 @@ class CDPBuddyTools:
             domains=domains,
             include_values=include_values,
         )
-        return [_json(cookie) for cookie in cookies]
+        return [(cookie).to_dict() for cookie in cookies]
 
     async def set_cookies(
         self,
         cookies: list[dict[str, Any]],
         browser_context_id: str | None = None,
     ) -> dict[str, Any]:
-        return _json(
+        return (
             await self.session.require_cookies().set_cookies(
                 cookies, browser_context_id=browser_context_id
             )
-        )
+        ).to_dict()
 
     async def delete_cookies(
         self,
@@ -588,14 +588,14 @@ class CDPBuddyTools:
         names: list[str] | None = None,
         browser_context_id: str | None = None,
     ) -> dict[str, Any]:
-        return _json(
+        return (
             await self.session.require_cookies().delete_cookies(
                 browser_context_id=browser_context_id,
                 domains=domains,
                 names=names,
                 confirm=confirm,
             )
-        )
+        ).to_dict()
 
     async def send_tab_command(
         self,
@@ -885,6 +885,7 @@ _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
     ),
 )
 
+
 LOGGER = get_logger(__name__)
 
 
@@ -1082,35 +1083,6 @@ class CDPBrowserSession:
 
     def _record_tab_event(self, event: Any) -> None:
         self.event_log.record(event)
-
-
-def _json(value: Any) -> dict[str, Any]:
-    """Convert one public dataclass into its upper-layer dictionary.
-
-    Conversion is explicit recursion, not json.dumps(default=...):
-    cells-json's orjson backend serializes dataclasses natively and
-    would bypass the default hook, leaking snake_case field names.
-    """
-    return _to_jsonable(value)
-
-
-def _to_jsonable(value: Any) -> Any:
-    if hasattr(value, "__dataclass_fields__"):
-        return {
-            _snake_to_camel(name): _to_jsonable(getattr(value, name))
-            for name in value.__dataclass_fields__
-            if name != "metadata"
-        }
-    if isinstance(value, dict):
-        return {key: _to_jsonable(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_to_jsonable(item) for item in value]
-    return value
-
-
-def _snake_to_camel(value: str) -> str:
-    head, *tail = value.split("_")
-    return head + "".join(part.title() for part in tail)
 
 
 def create_mcp_server(session: CDPBrowserSession) -> MCPServer:

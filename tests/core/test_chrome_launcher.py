@@ -15,10 +15,7 @@ class _FakeProcess:
         return None
 
 
-def test_launch_command_splits_debugging_address_and_port(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
+def test_launch_command_splits_debugging_address_and_port(tmp_path: Path, monkeypatch: Any) -> None:
     """--remote-debugging-address takes a host only; the port is its own
     flag. Folding host:port into the address makes Chrome never listen."""
     executable = tmp_path / "chrome"
