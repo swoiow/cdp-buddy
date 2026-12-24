@@ -6,6 +6,11 @@ import asyncio
 import re
 from typing import Any
 
+import pytest
+
+
+pytest.importorskip("beeapi", reason="install cdp-buddy[panel] for ASGI tests")
+
 from cdp_buddy.panel.app import app
 
 

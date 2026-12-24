@@ -1,13 +1,13 @@
 [project]
 name = "cdp-buddy"
-version = "0.7.1"
+dynamic = ["version"]
 description = "Chrome DevTools Protocol automation and MCP tools built on cdp_buddy"
 requires-python = ">=3.14"
 dependencies = [
     "cells-cli>=0.2",
     "cells-json>=0.4",
     "cells-log>=0.3",
-    "httpx>=0.28,<0.29",
+    "httpx>=0.28",
     "mcp>=2.3,<3",
     "uvicorn>=0.35",
     "websockets>=14",
@@ -24,7 +24,8 @@ panel = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests/unit", "tests/integration", "tests/e2e"]
+pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 asyncio_default_test_loop_scope = "session"
@@ -32,6 +33,9 @@ asyncio_default_test_loop_scope = "session"
 [build-system]
 requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/cdp_buddy/version.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cdp_buddy"]

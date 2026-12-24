@@ -12,7 +12,7 @@ from cells import json
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from cdp_buddy import package_version
+from cdp_buddy import __version__
 
 
 @pytest.mark.asyncio
@@ -73,14 +73,15 @@ async def test_stdio_concurrent_target_calls_share_flat_session() -> None:
             parameters = StdioServerParameters(
                 command=sys.executable,
                 args=["-m", "cdp_buddy", "mcp", "serve", "--chrome-port", str(port)],
-                cwd=Path(__file__).resolve().parents[1] / "src",
+                cwd=Path(__file__).resolve().parents[2] / "src",
             )
             async with (
                 asyncio.timeout(30),
                 stdio_client(parameters) as (reader, writer),
                 ClientSession(reader, writer, read_timeout_seconds=8) as mcp,
             ):
-                await mcp.initialize()
+                initialized = await mcp.initialize()
+                assert initialized.server_info.version == __version__
                 assert len((await mcp.list_tools()).tools) == 40
 
                 async def call(name, arguments):
@@ -89,7 +90,7 @@ async def test_stdio_concurrent_target_calls_share_flat_session() -> None:
                     return json.loads(response.content[0].text)
 
                 info = await call("server_info", {})
-                assert info["version"] == package_version()
+                assert info["version"] == __version__
                 assert (await call("connect_browser", {}))["connected"]
                 tabs = await call("list_tabs", {})
                 assert (tabs[0] if isinstance(tabs, list) else tabs)["targetId"] == "target-a"

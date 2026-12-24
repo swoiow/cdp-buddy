@@ -9,10 +9,10 @@ from typing import Any
 import pytest
 from cells import json
 
-from tests.core.fake_cdp import FakeCDPClient
+from tests.support.fake_cdp import FakeCDPClient
 
 
-SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "mcp_live_smoke.py"
+SCRIPT_PATH = Path(__file__).resolve().parents[2] / "scripts" / "mcp_live_smoke.py"
 
 
 def _load_smoke_module() -> Any:
@@ -331,5 +331,39 @@ async def test_run_smoke_connect_only_uses_external_supervisor(smoke: Any) -> No
     assert report["connected"] is True
     assert report["websocketUrl"].startswith("ws://127.0.0.1:9336/")
     assert client.closed is True
+    assert [
+        params["targetId"]
+        for method, params, _ in client.commands
+        if method == "Target.closeTarget"
+    ] == ["target-1", "target-2"]
     with pytest.raises(AssertionError, match="externally launched Chrome"):
         process.terminate()
+
+
+@pytest.mark.asyncio
+async def test_managed_smoke_uses_and_cleans_unique_profile(smoke, monkeypatch):
+    profiles = []
+    processes = []
+
+    def launch(command, **kwargs):
+        profile = Path(
+            next(arg.split("=", 1)[1] for arg in command if arg.startswith("--user-data-dir="))
+        )
+        assert profile.is_dir()
+        profiles.append(profile)
+        process = _RunningProcess()
+        processes.append(process)
+        return process
+
+    monkeypatch.setattr(smoke.subprocess, "Popen", launch)
+    for _ in range(2):
+        await smoke.run_smoke(
+            "unused-chrome",
+            9337,
+            0.5,
+            discovery_factory=lambda origin: _ReadyDiscovery(origin, 9337),
+            client_factory=lambda url, timeout: _SmokeFakeCDPClient(),
+        )
+    assert profiles[0] != profiles[1]
+    assert all(not path.exists() for path in profiles)
+    assert all(process.terminated and process.waited for process in processes)

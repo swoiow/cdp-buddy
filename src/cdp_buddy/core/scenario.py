@@ -240,25 +240,46 @@ class ScenarioDriver:
         submit_selector: str | None = None,
         wait_selector: str | None = None,
         timeout: float = 15.0,
+        verify: bool = True,
     ) -> FillFormResult:
-        """Fill many fields in one call; optionally submit and wait."""
+        """Replace form values, verify together before optional submission."""
         if not fields:
             raise ScenarioError("at least one field is required")
         if len(fields) > 50:
             raise ScenarioError("at most 50 fields per call")
-        filled: list[str] = []
+        if not isinstance(verify, bool):
+            raise ScenarioError("verify must be a boolean")
+        parsed: list[tuple[str, str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        # Validate the full request before modifying any controls.
         for field in fields:
+            if not isinstance(field, dict):
+                raise ScenarioError("each field must be an object")
             unknown = set(field) - {"selector", "value", "query_type"}
             if unknown:
                 raise ScenarioError(f"unsupported field keys: {sorted(unknown)}")
             selector = field.get("selector")
             value = field.get("value")
+            query_type = field.get("query_type", "css")
             if not isinstance(selector, str) or not selector:
                 raise ScenarioError("each field requires a selector")
             if not isinstance(value, str):
                 raise ScenarioError("each field requires a string value")
-            await self._fill_field(session_id, selector, value, str(field.get("query_type", "css")))
-            filled.append(selector)
+            if len(value) > self.input.max_text_length:
+                raise ScenarioError(f"field value exceeds input limit: {selector}")
+            if not isinstance(query_type, str) or query_type not in {"css", "xpath"}:
+                raise ScenarioError("field query_type must be css or xpath")
+            identity = (query_type, selector)
+            if identity in seen:
+                raise ScenarioError(f"duplicate field selector: {selector}")
+            seen.add(identity)
+            parsed.append((selector, value, query_type))
+
+        for selector, value, query_type in parsed:
+            await self._fill_field(session_id, selector, value, query_type)
+        if verify:
+            await self._verify_fields(session_id, parsed)
+
         submitted = False
         if submit_selector:
             await self.input.click(session_id, selector=submit_selector)
@@ -268,7 +289,12 @@ class ScenarioDriver:
             if not waited.found:
                 raise ScenarioError(f"wait_selector not found after fill: {wait_selector}")
         digest = await self.page_digest(session_id, max_text=1000)
-        return FillFormResult(filled=tuple(filled), submitted=submitted, digest=digest)
+        return FillFormResult(
+            filled=tuple(selector for selector, _, _ in parsed),
+            submitted=submitted,
+            digest=digest,
+            verified=verify,
+        )
 
     @traced
     async def click_and_wait(
@@ -368,38 +394,107 @@ class ScenarioDriver:
             await asyncio.sleep(0.05)
         raise ScenarioError(f"network not idle within {timeout}s")
 
+    @staticmethod
+    def _field_lookup(selector: str, query_type: str) -> str:
+        encoded = json.dumps(selector)
+        if query_type == "css":
+            return f"document.querySelector({encoded})"
+        return (
+            f"document.evaluate({encoded}, document, null, "
+            "XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue"
+        )
+
     async def _fill_field(
         self, session_id: str, selector: str, value: str, query_type: str
     ) -> None:
-        # <select> cannot be typed into; set value + fire change in page.
-        encoded_selector = json.dumps(selector)
-        encoded_value = json.dumps(value)
-        lookup = (
-            f"document.querySelector({encoded_selector})"
-            if query_type == "css"
-            else "document.evaluate("
-            f"{encoded_selector}, document, null, "
-            "XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue"
-        )
-        kind = await self.page.evaluate(
+        lookup = self._field_lookup(selector, query_type)
+        mode = await self.page.evaluate(
             session_id,
-            f"(() => {{ const n = {lookup}; return n ? n.tagName : null; }})()",
+            f"""(() => {{
+                const n = {lookup};
+                if (!n) return 'missing';
+                if (n.disabled || n.readOnly) return 'not-editable';
+                if (n.tagName === 'TEXTAREA') return 'text';
+                if (n.tagName === 'SELECT' && !n.multiple) return 'select';
+                if (n.tagName !== 'INPUT') return 'unsupported';
+                if (['text','search','url','tel','password'].includes(n.type)) return 'text';
+                if (['email','number','date','datetime-local','month','week',
+                     'time','color','range'].includes(n.type)) return 'scalar';
+                return 'unsupported';
+            }})()""",
             await_promise=False,
         )
-        if kind is None:
-            raise ScenarioError(f"field not found for selector: {selector}")
-        if kind == "SELECT":
-            await self.page.evaluate(
+        if mode not in ("text", "select", "scalar"):
+            raise ScenarioError(f"cannot fill field {selector}: {mode}")
+        if mode in ("select", "scalar"):
+            # These controls expose a semantic value, not an editable selection.
+            # Refuse invalid options rather than clearing a select inadvertently.
+            encoded_value = json.dumps(value)
+            applied = await self.page.evaluate(
                 session_id,
-                f"(() => {{ const n = {lookup}; n.value = {encoded_value};"
-                " n.dispatchEvent(new Event('change', {bubbles: true}));"
-                " return n.value; })()",
+                f"""(() => {{
+                    const n = {lookup};
+                    if (!n || n.disabled || n.readOnly) return false;
+                    const v = {encoded_value};
+                    if (n.tagName === 'SELECT' &&
+                        (n.multiple || !Array.from(n.options).some(o => o.value === v))) return false;
+                    n.value = v;
+                    n.dispatchEvent(new Event('input', {{bubbles: true}}));
+                    n.dispatchEvent(new Event('change', {{bubbles: true}}));
+                    return true;
+                }})()""",
                 await_promise=False,
             )
+            if applied is not True:
+                raise ScenarioError(f"cannot set field value: {selector}")
             return
+
         await self.input.click(session_id, selector=selector, query_type=query_type)
-        await self.input.press_key(session_id, "a", modifiers=2)  # Ctrl+A select-all
-        await self.input.type_text(session_id, value)
+        # Focus and select the precise field. Ctrl+A is not a portable editing
+        # command (some CDP implementations acknowledge it without selecting).
+        selected = await self.page.evaluate(
+            session_id,
+            f"""(() => {{
+                const n = {lookup};
+                if (!n || n.disabled || n.readOnly || document.activeElement !== n ||
+                    typeof n.select !== 'function') return false;
+                n.select();
+                return n.selectionStart === 0 && n.selectionEnd === n.value.length;
+            }})()""",
+            await_promise=False,
+        )
+        if selected is not True:
+            raise ScenarioError(f"cannot select field for replacement: {selector}")
+        if value:
+            await self.input.type_text(session_id, value)
+        else:
+            await self.input.press_key(session_id, "Backspace")
+
+    async def _verify_fields(self, session_id: str, fields: list[tuple[str, str, str]]) -> None:
+        # One browser-side read after all edits, before submit. The readback
+        # contains only booleans, never the actual field values.
+        checks = [
+            "(() => { try { const n = "
+            + self._field_lookup(selector, query_type)
+            + "; return !!n && n.value === "
+            + json.dumps(value)
+            + "; } catch { return false; } })()"
+            for selector, value, query_type in fields
+        ]
+        matches = await self.page.evaluate(
+            session_id,
+            "[" + ",".join(checks) + "]",
+            await_promise=False,
+        )
+        if not isinstance(matches, list) or len(matches) != len(fields):
+            raise ScenarioError("form verification returned an invalid result; not submitted")
+        failed = [
+            selector
+            for (selector, _, _), match in zip(fields, matches, strict=True)
+            if match is not True
+        ]
+        if failed:
+            raise ScenarioError(f"form verification failed for selectors: {failed}; not submitted")
 
     def _validate_step(self, step: dict[str, Any]) -> str:
         if not isinstance(step, dict):

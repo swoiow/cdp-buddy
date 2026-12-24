@@ -11,7 +11,7 @@ import pytest
 from cdp_buddy.__main__ import main
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_module_dispatch_helps_for_each_surface() -> None:
@@ -66,15 +66,16 @@ def test_module_dispatch_reports_missing_panel(capsys: pytest.CaptureFixture[str
     assert "python -m cdp_buddy.mcp.cli" in output.err
 
 
-def test_mcp_cli_version_matches_distribution() -> None:
-    from cdp_buddy import package_version
+@pytest.mark.parametrize("surface", [[], ["mcp"], ["panel"]])
+def test_cli_version_matches_source(surface: list[str]) -> None:
+    from cdp_buddy import __version__
 
     result = subprocess.run(
-        [sys.executable, "-m", "cdp_buddy", "mcp", "--version"],
+        [sys.executable, "-m", "cdp_buddy", *surface, "--version"],
         cwd=ROOT / "src",
         capture_output=True,
         text=True,
         timeout=20,
     )
     assert result.returncode == 0, result.stderr
-    assert package_version() in result.stdout
+    assert __version__ in result.stdout

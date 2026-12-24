@@ -11,8 +11,10 @@ import argparse
 import asyncio
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -110,133 +112,153 @@ async def run_smoke(
     connect_only: bool = False,
 ) -> dict[str, Any]:
     """Run the smoke test and return a JSON-safe report."""
-    user_data_dir = user_data_dir or Path(__file__).resolve().parent / ".chrome-smoke-profile"
-    command = build_chrome_command(chrome, port, user_data_dir, visible=visible)
-    if connect_only and process is None:
-        process = _ExternalProcess()
-    if process is None:
-        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    origin = f"http://127.0.0.1:{port}"
-    discovery = (
-        discovery_factory(origin) if discovery_factory else CDPDiscovery(origin, timeout=timeout)
-    )
-
-    started_at = time.time()
-    connected = False
-    websocket_url: str | None = None
-    client = None
-    tabs = None
-    try:
-        deadline = time.monotonic() + timeout
-        last_error: Exception | None = None
-        while time.monotonic() < deadline:
-            if process.poll() is not None:
-                raise RuntimeError(
-                    "Chrome exited during startup with code "
-                    f"{process.returncode}; endpoint {origin} never became ready"
+    with ExitStack() as stack:
+        if connect_only and process is None:
+            process = _ExternalProcess()
+        if process is None:
+            if user_data_dir is None:
+                user_data_dir = Path(
+                    stack.enter_context(tempfile.TemporaryDirectory(prefix="cdp-smoke-"))
                 )
-            try:
-                websocket_url = await discovery.browser_web_socket_url()
-                connected = True
-                break
-            except Exception as exc:
-                last_error = exc
-                await asyncio.sleep(0.2)
-        if not connected or websocket_url is None:
-            raise RuntimeError(f"Chrome endpoint did not become ready: {last_error}")
-
-        client = (
-            client_factory(websocket_url, timeout)
-            if client_factory
-            else CDPWebSocketClient(websocket_url, timeout=timeout)
-        )
-        await client.connect()
-        tabs = TabManager(client)
-        cookies = CookieManager(client)
-        dom = DomQueryEngine()
-        events = TabEventLog()
-        tabs.on_event(events.record)
-        await tabs.start()
-        # Let the event pump enter its receive loop before smoke traffic so
-        # in-memory transports have deterministic attribution.
-        await asyncio.sleep(0)
-
-        tab_a = await tabs.create_tab("data:text/html,<main id='tab-a'>Alpha</main>")
-        tab_b = await tabs.create_tab("data:text/html,<main id='tab-b'>Beta</main>")
-        attached_a = await tabs.attach_tab(tab_a.target_id)
-        attached_b = await tabs.attach_tab(tab_b.target_id)
-
-        page = PageDriver(tabs, command_timeout=timeout)
-        await page.navigate(attached_a.session_id, "data:text/html,<main id='tab-a'>Alpha</main>")
-        await page.navigate(attached_b.session_id, "data:text/html,<main id='tab-b'>Beta</main>")
-
-        query_results: dict[str, Any] = {}
-        for label, session_id in (
-            ("tab-a", attached_a.session_id),
-            ("tab-b", attached_b.session_id),
-        ):
-            snapshot = await tabs.send_to_tab(
-                session_id, "DOMSnapshot.captureSnapshot", dom.capture_params()
+            command = build_chrome_command(chrome, port, user_data_dir, visible=visible)
+            process = subprocess.Popen(
+                command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
             )
-            indexes = dom.resolve_snapshot(snapshot)
-            matched = dom.query(indexes, tag="main")
-            query_results[label] = [
-                {
-                    "documentUrl": result.document_url,
-                    "nodes": [node.to_public_dict() for node in result.nodes],
-                    "totalMatches": result.total_matches,
-                }
-                for result in matched
-            ]
+        origin = f"http://127.0.0.1:{port}"
+        discovery = (
+            discovery_factory(origin)
+            if discovery_factory
+            else CDPDiscovery(origin, timeout=timeout)
+        )
 
-        cookie_metadata = await cookies.list_cookies(include_values=False)
-        await asyncio.sleep(0.5)
-        attributed_events = events.query(limit=100)
-
-        return {
-            "connected": connected,
-            "chromeStarted": not connect_only,
-            "chromeLaunchMode": "external" if connect_only else "managed",
-            "chromePort": port,
-            "websocketUrl": websocket_url,
-            "startupSeconds": round(time.time() - started_at, 3),
-            "tabs": {
-                "tabA": _tab_result(tab_a, attached_a.session_id),
-                "tabB": _tab_result(tab_b, attached_b.session_id),
-            },
-            "domQueries": query_results,
-            "cookieMetadataCount": len(cookie_metadata),
-            "cookieMetadata": [
-                {
-                    "name": cookie.name,
-                    "domain": cookie.domain,
-                    "secure": cookie.secure,
-                    "httpOnly": cookie.http_only,
-                }
-                for cookie in cookie_metadata
-            ],
-            "eventLog": {
-                "count": len(attributed_events),
-                "methods": sorted({event.method for event in attributed_events}),
-                "targetIds": sorted({event.target_id for event in attributed_events}),
-            },
-        }
-    finally:
+        started_at = time.time()
+        connected = False
+        websocket_url: str | None = None
+        client = None
+        tabs = None
+        created_targets: list[str] = []
         try:
-            if tabs is not None:
-                await tabs.stop()
+            deadline = time.monotonic() + timeout
+            last_error: Exception | None = None
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    raise RuntimeError(
+                        "Chrome exited during startup with code "
+                        f"{process.returncode}; endpoint {origin} never became ready"
+                    )
+                try:
+                    websocket_url = await discovery.browser_web_socket_url()
+                    connected = True
+                    break
+                except Exception as exc:
+                    last_error = exc
+                    await asyncio.sleep(0.2)
+            if not connected or websocket_url is None:
+                raise RuntimeError(f"Chrome endpoint did not become ready: {last_error}")
+
+            client = (
+                client_factory(websocket_url, timeout)
+                if client_factory
+                else CDPWebSocketClient(websocket_url, timeout=timeout)
+            )
+            await client.connect()
+            tabs = TabManager(client)
+            cookies = CookieManager(client)
+            dom = DomQueryEngine()
+            events = TabEventLog()
+            tabs.on_event(events.record)
+            await tabs.start()
+            # Let the event pump enter its receive loop before smoke traffic so
+            # in-memory transports have deterministic attribution.
+            await asyncio.sleep(0)
+
+            tab_a = await tabs.create_tab("data:text/html,<main id='tab-a'>Alpha</main>")
+            created_targets.append(tab_a.target_id)
+            tab_b = await tabs.create_tab("data:text/html,<main id='tab-b'>Beta</main>")
+            created_targets.append(tab_b.target_id)
+            attached_a = await tabs.attach_tab(tab_a.target_id)
+            attached_b = await tabs.attach_tab(tab_b.target_id)
+
+            page = PageDriver(tabs, command_timeout=timeout)
+            await page.navigate(
+                attached_a.session_id, "data:text/html,<main id='tab-a'>Alpha</main>"
+            )
+            await page.navigate(
+                attached_b.session_id, "data:text/html,<main id='tab-b'>Beta</main>"
+            )
+
+            query_results: dict[str, Any] = {}
+            for label, session_id in (
+                ("tab-a", attached_a.session_id),
+                ("tab-b", attached_b.session_id),
+            ):
+                snapshot = await tabs.send_to_tab(
+                    session_id, "DOMSnapshot.captureSnapshot", dom.capture_params()
+                )
+                indexes = dom.resolve_snapshot(snapshot)
+                matched = dom.query(indexes, tag="main")
+                query_results[label] = [
+                    {
+                        "documentUrl": result.document_url,
+                        "nodes": [node.to_public_dict() for node in result.nodes],
+                        "totalMatches": result.total_matches,
+                    }
+                    for result in matched
+                ]
+
+            cookie_metadata = await cookies.list_cookies(include_values=False)
+            await asyncio.sleep(0.5)
+            attributed_events = events.query(limit=100)
+
+            return {
+                "connected": connected,
+                "chromeStarted": not connect_only,
+                "chromeLaunchMode": "external" if connect_only else "managed",
+                "chromePort": port,
+                "websocketUrl": websocket_url,
+                "startupSeconds": round(time.time() - started_at, 3),
+                "tabs": {
+                    "tabA": _tab_result(tab_a, attached_a.session_id),
+                    "tabB": _tab_result(tab_b, attached_b.session_id),
+                },
+                "domQueries": query_results,
+                "cookieMetadataCount": len(cookie_metadata),
+                "cookieMetadata": [
+                    {
+                        "name": cookie.name,
+                        "domain": cookie.domain,
+                        "secure": cookie.secure,
+                        "httpOnly": cookie.http_only,
+                    }
+                    for cookie in cookie_metadata
+                ],
+                "eventLog": {
+                    "count": len(attributed_events),
+                    "methods": sorted({event.method for event in attributed_events}),
+                    "targetIds": sorted({event.target_id for event in attributed_events}),
+                },
+            }
         finally:
             try:
-                if client is not None:
-                    await client.close()
-            finally:
-                if not connect_only and process.poll() is None:
-                    process.terminate()
+                if tabs is not None:
                     try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait(timeout=5)
+                        # Never close tabs belonging to the external supervisor.
+                        for target_id in created_targets:
+                            await tabs.close_tab(target_id)
+                    finally:
+                        await tabs.stop()
+            finally:
+                try:
+                    if client is not None:
+                        await client.close()
+                finally:
+                    if not connect_only and process.poll() is None:
+                        process.terminate()
+                        try:
+                            process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait(timeout=5)
 
 
 def _tab_result(result: Any, session_id: str) -> dict[str, Any]:
@@ -258,10 +280,15 @@ def verify_smoke_report(report: dict[str, Any], *, require_chrome_started: bool 
     assert report["websocketUrl"].startswith("ws://127.0.0.1:")
     assert report["tabs"]["tabA"]["success"] is True
     assert report["tabs"]["tabB"]["success"] is True
+    assert report["tabs"]["tabA"]["targetId"] != report["tabs"]["tabB"]["targetId"]
+    assert report["tabs"]["tabA"]["sessionId"] != report["tabs"]["tabB"]["sessionId"]
     assert report["domQueries"]["tab-a"][0]["totalMatches"] >= 1
     assert report["domQueries"]["tab-b"][0]["totalMatches"] >= 1
     assert report["eventLog"]["count"] >= 1
     assert report["eventLog"]["targetIds"] == sorted(report["eventLog"]["targetIds"])
+    assert {report["tabs"][name]["targetId"] for name in ("tabA", "tabB")} <= set(
+        report["eventLog"]["targetIds"]
+    )
 
 
 def main() -> None:

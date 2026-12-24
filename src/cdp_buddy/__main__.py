@@ -5,12 +5,16 @@ from __future__ import annotations
 import sys
 from collections.abc import Sequence
 
+from cdp_buddy import __version__
 from cdp_buddy.mcp.cli import main as mcp_main
 
 
 def main(argv: Sequence[str] | None = None) -> None:
     """Dispatch module execution to the selected product surface."""
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments == ["--version"]:
+        print(__version__)
+        return
     command = arguments[0] if arguments else "panel"
     remaining = arguments[1:]
 

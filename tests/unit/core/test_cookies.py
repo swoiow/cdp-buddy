@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from cdp_buddy.core.cookies import CookieManager, CookieManagerError, CookieManagerSettings
-from tests.core.fake_cdp import FakeCDPClient
+from tests.support.fake_cdp import FakeCDPClient
 
 
 @pytest.mark.asyncio
@@ -129,3 +129,18 @@ async def test_partitioned_cookies_are_disabled_by_default() -> None:
         ]
     )
     assert result.count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("domain", ["example.test", ".example.test", "EXAMPLE.TEST"])
+async def test_cookie_domain_scope_includes_subdomains_not_suffix_lookalikes(domain: str) -> None:
+    client = FakeCDPClient(
+        cookie_response=[
+            {"name": "root", "domain": ".example.test", "path": "/", "value": "root"},
+            {"name": "child", "domain": "www.example.test", "path": "/", "value": "child"},
+            {"name": "outside", "domain": "notexample.test", "path": "/", "value": "other"},
+            {"name": "suffix", "domain": "example.test.evil.test", "path": "/", "value": "other"},
+        ]
+    )
+    result = await CookieManager(client).list_cookies(domains=[domain])
+    assert [cookie.name for cookie in result] == ["root", "child"]

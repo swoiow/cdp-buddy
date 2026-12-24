@@ -10,7 +10,7 @@ import pytest
 from cdp_buddy.core.contracts import SelectorWaitResult
 from cdp_buddy.core.page import PageDriver, PageDriverError
 from cdp_buddy.core.tabs import TabManager
-from tests.core.fake_cdp import FakeCDPClient
+from tests.support.fake_cdp import FakeCDPClient
 
 
 class RecordingTabManager(TabManager):

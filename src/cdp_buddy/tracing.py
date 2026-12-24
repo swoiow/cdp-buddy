@@ -66,7 +66,15 @@ def _arguments(func: Callable[..., Any], args: tuple, kwargs: dict) -> dict[str,
     # identity adds noise and may carry state, so it is never logged.
     for name in ("self", "cls"):
         items.pop(name, None)
-    return {name: summarize(value) for name, value in items.items()}
+    # CDP evaluate and trusted text entry may contain credentials. Length
+    # alone is useful for diagnostics; a truncated secret is still a secret.
+    sensitive = {"expression", "script", "text", "value"}
+    return {
+        name: f"<redacted str len={len(value)}>"
+        if name in sensitive and isinstance(value, str)
+        else summarize(value)
+        for name, value in items.items()
+    }
 
 
 def traced[F: Callable[..., Any]](func: F) -> F:

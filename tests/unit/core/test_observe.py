@@ -13,7 +13,7 @@ from cdp_buddy.core.observe import (
     ObservationCenterSettings,
 )
 from cdp_buddy.core.tabs import TabManager
-from tests.core.fake_cdp import FakeCDPClient
+from tests.support.fake_cdp import FakeCDPClient
 
 
 def _event(

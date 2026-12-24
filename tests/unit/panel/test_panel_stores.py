@@ -1,40 +1,13 @@
-"""Tests for panel stores and CDP command contracts."""
+"""Panel store and envelope contracts (no Bee app)."""
 
 from __future__ import annotations
 
 import pytest
-from cells import json
 
-from cdp_buddy.cdp import CDPCommandError, CDPWebSocketClient
+from cdp_buddy.cdp import CDPWebSocketClient
 from cdp_buddy.panel.config import Settings
 from cdp_buddy.panel.contracts import ClientMessage, Envelope
 from cdp_buddy.panel.stores import PanelStore
-
-
-@pytest.mark.asyncio
-async def test_client_send_and_command_error(monkeypatch):
-    client = CDPWebSocketClient("ws://ignored")
-    sent: list[str] = []
-
-    class FakeWebSocket:
-        async def send(self, raw):
-            sent.append(raw)
-            message = json.loads(raw)
-            if message["method"] == "bad":
-                client._receive_loop = lambda: None  # no event receiver in this test
-                future = client._pending[message["id"]]
-                future.set_exception(CDPCommandError(-32000, "bad method"))
-            else:
-                client._pending[message["id"]].set_result({"ok": True})
-
-    client._websocket = FakeWebSocket()
-    client._closed = False
-    result = await client.send("DOM.enable")
-    assert result == {"ok": True}
-    assert json.loads(sent[0])["method"] == "DOM.enable"
-
-    with pytest.raises(CDPCommandError):
-        await client.send("bad")
 
 
 @pytest.mark.asyncio
@@ -131,25 +104,3 @@ def test_client_and_server_envelope_contracts():
     )
     encoded = envelope.model_dump(by_alias=True)
     assert encoded["commandId"] == "c1"
-
-
-def test_all_domain_errors_surface_through_mcp_wrapper() -> None:
-    """QA P0-05: every domain error must be a CDPError, or the MCP tool
-    wrapper cannot surface it and the client sees a generic failure."""
-    from cdp_buddy.cdp import CDPError
-    from cdp_buddy.core.chrome_launcher import ChromeLaunchError
-    from cdp_buddy.core.cookies import CookieManagerError
-    from cdp_buddy.core.dom_query import DomQueryError
-    from cdp_buddy.core.observe import ObservationCenterError
-    from cdp_buddy.core.page import PageDriverError
-    from cdp_buddy.core.tabs import TabManagerError
-
-    for error in (
-        ChromeLaunchError,
-        CookieManagerError,
-        DomQueryError,
-        ObservationCenterError,
-        PageDriverError,
-        TabManagerError,
-    ):
-        assert issubclass(error, CDPError), error

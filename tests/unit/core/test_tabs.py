@@ -8,7 +8,7 @@ import pytest
 
 from cdp_buddy.core.contracts import TabEvent
 from cdp_buddy.core.tabs import TabManager, TabManagerError
-from tests.core.fake_cdp import FakeCDPClient
+from tests.support.fake_cdp import FakeCDPClient
 
 
 @pytest.mark.asyncio

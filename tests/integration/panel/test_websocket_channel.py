@@ -6,7 +6,11 @@ import asyncio
 from dataclasses import replace
 from typing import Any
 
+import pytest
 from cells import json
+
+
+pytest.importorskip("beeapi", reason="install cdp-buddy[panel] for ASGI tests")
 
 from cdp_buddy.cdp import TargetInfo
 from cdp_buddy.panel.app import DevToolService, app, settings

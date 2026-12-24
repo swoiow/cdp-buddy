@@ -37,7 +37,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from cdp_buddy import package_version
+from cdp_buddy import __version__
 from cdp_buddy.cdp import CDPDiscovery, CDPError, CDPWebSocketClient
 from cdp_buddy.core.chrome_discovery import ChromeDiscovery
 from cdp_buddy.core.chrome_launcher import ChromeLauncher
@@ -128,7 +128,7 @@ class CDPBuddyTools:
         status = await self.browser_status()
         return {
             "name": "cdp-buddy",
-            "version": package_version(),
+            "version": __version__,
             "toolCount": len(_TOOL_CONTRACTS),
             "identity": "target_id (from list_tabs/create_tab); "
             "attaching is automatic, there is no session_id to manage",
@@ -574,6 +574,7 @@ class CDPBuddyTools:
         submit_selector: str | None = None,
         wait_selector: str | None = None,
         timeout: float = 15.0,
+        verify: bool = True,
     ) -> dict[str, Any]:
         session_id = await self.session.resolve_session(target_id)
         return (
@@ -583,6 +584,7 @@ class CDPBuddyTools:
                 submit_selector=submit_selector,
                 wait_selector=wait_selector,
                 timeout=timeout,
+                verify=verify,
             )
         ).to_dict()
 
@@ -918,10 +920,13 @@ _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
     (
         "fill_form",
         (
-            "Fill many form fields in one call: fields is a list of "
-            "{selector, value} (select elements are set by value). Optional "
-            "submit_selector clicks after filling; wait_selector waits for "
-            "the consequence. Returns a bounded digest of the result page."
+            "Replace form values in one call: fields is a list of "
+            "{selector, value, query_type?} (CSS or XPath; text inputs, textarea, "
+            "single select and scalar inputs). verify=true (default) checks all "
+            "actual values together before optional submit_selector; mismatch "
+            "raises and prevents submission. verify=false skips the check and "
+            "returns verified=false. wait_selector waits for the consequence; "
+            "returns filled selectors, verified, submitted and one bounded digest."
         ),
         ToolAnnotations(read_only_hint=False, idempotent_hint=False),
     ),
@@ -1185,6 +1190,7 @@ def create_mcp_server(session: CDPBrowserSession) -> MCPServer:
     emit_development_gate_notice()
     server = MCPServer(
         name="cdp-buddy",
+        version=__version__,
         description="Multi-tab CDP automation with cookie management and DOM queries.",
     )
     tools = CDPBuddyTools(session)

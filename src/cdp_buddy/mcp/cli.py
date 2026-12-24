@@ -9,13 +9,13 @@ from cells.cli.command import Argument
 from cells.cli.converters import parse_human_int
 from cells.log import LogConfig, configure_logging
 
-from cdp_buddy import package_version
+from cdp_buddy import __version__
 from cdp_buddy.mcp.server import serve as serve_server
 
 
 app = App(
     "cdp-buddy-mcp",
-    version=package_version(),
+    version=__version__,
     description="Run the CDP Buddy MCP server on stdio.",
 )
 

@@ -18,15 +18,13 @@ from cdp_buddy.core.contracts import (
     ObservationCommandResult,
     TabSummary,
 )
-from cdp_buddy.core.dom_query import DomQueryEngine, DomQuerySettings
 from cdp_buddy.mcp.server import (
     CDPBrowserSession,
     TabEventLog,
-    TabEventLogSettings,
     create_mcp_server,
     serve,
 )
-from tests.core.fake_cdp import FakeCDPClient
+from tests.support.fake_cdp import FakeCDPClient
 
 
 class SessionStub:
@@ -36,7 +34,6 @@ class SessionStub:
         client = FakeCDPClient()
         self.client = client
         self.tabs = _TabManagerStub(client)
-        self.cookies = _CookieManagerStub(client)
         self.dom = _DomStub()
         self.page = _PageDriverStub(self.tabs)
         self.observe = _ObserveStub()
@@ -49,9 +46,6 @@ class SessionStub:
 
     async def resolve_session(self, target_id: str) -> str:
         return "session-1"
-
-    def require_cookies(self) -> _CookieManagerStub:
-        return self.cookies
 
     def require_page(self) -> _PageDriverStub:
         return self.page
@@ -189,33 +183,6 @@ class _TabManagerStub:
         if method == "Accessibility.getFullAXTree":
             return {"nodes": []}
         return {}
-
-
-class _CookieManagerStub:
-    def __init__(self, client: FakeCDPClient) -> None:
-        self.client = client
-
-    async def list_cookies(
-        self,
-        *,
-        browser_context_id: str | None,
-        domains: list[str] | None,
-        include_values: bool,
-    ) -> list[dict[str, Any]]:
-        result = await self.client.send("Storage.getCookies", {})
-        cookies = result["cookies"]
-        if domains:
-            cookies = [cookie for cookie in cookies if cookie["domain"] in domains]
-        return [
-            {
-                "name": cookie["name"],
-                "domain": cookie["domain"],
-                "value": cookie["value"],
-            }
-            if include_values
-            else {"name": cookie["name"], "domain": cookie["domain"]}
-            for cookie in cookies
-        ]
 
 
 class _PageDriverStub:
@@ -609,6 +576,12 @@ async def test_mcp_tools_list_contract() -> None:
         "delete_cookies",
         "send_tab_command",
     ]
+    fill_tool = next(tool for tool in tools if tool.name == "fill_form")
+    verify_schema = fill_tool.input_schema["properties"]["verify"]
+    assert verify_schema["type"] == "boolean"
+    assert verify_schema["default"] is True
+    assert "verify" not in fill_tool.input_schema.get("required", [])
+    assert "prevents submission" in fill_tool.description
 
 
 @pytest.mark.asyncio
@@ -1056,49 +1029,21 @@ def test_serve_accepts_remote_cdp_origin_only_with_explicit_allow_flag(
 
 
 @pytest.mark.asyncio
-async def test_tab_event_log_records_filters_and_bounds() -> None:
-    log = TabEventLog(TabEventLogSettings(capacity=3, max_returned_events=2))
-    for index in range(1, 6):
-        log.record(_FakeTabEvent(f"target-{index % 2}", f"Network.event-{index}"))
-
-    assert [event.seq for event in log.query()] == [3, 4]
-    assert [event.seq for event in log.query(target_id="target-0")] == [4]
-    assert [event.seq for event in log.query(method_prefix="Network.event")] == [3, 4]
-    assert [event.seq for event in log.query(since_seq=4, limit=1)] == [5]
-
-
-@pytest.mark.asyncio
-async def test_dom_text_uses_text_limit_not_node_limit() -> None:
-    engine = DomQueryEngine(DomQuerySettings(max_result_nodes=5, max_text_length=8))
-    assert engine._bounded_text("1234567890") == "12345678"
-
-
-@dataclass(frozen=True, slots=True)
-class _FakeTabEvent:
-    target_id: str
-    method: str
-    session_id: str = "session-1"
-    params: dict[str, Any] = None  # type: ignore[assignment]
-
-
-@pytest.mark.asyncio
-async def test_server_info_reports_distribution_version_or_unknown(monkeypatch) -> None:
+async def test_server_info_reports_source_version_without_distribution(monkeypatch) -> None:
     from importlib import metadata
 
-    session = CDPBrowserSession("http://127.0.0.1:9222")
-    server = create_mcp_server(session)
-    monkeypatch.setattr(metadata, "version", lambda name: "0.7.1")
-    info = json.loads((await server.call_tool("server_info", {})).content[0].text)
-    assert info["version"] == "0.7.1"
-    assert info["toolCount"] == 40
-    assert info["status"]["connected"] is False
+    from cdp_buddy import __version__
 
     def missing(name):
         raise metadata.PackageNotFoundError(name)
 
+    session = CDPBrowserSession("http://127.0.0.1:9222")
+    server = create_mcp_server(session)
     monkeypatch.setattr(metadata, "version", missing)
     info = json.loads((await server.call_tool("server_info", {})).content[0].text)
-    assert info["version"] == "unknown"
+    assert info["version"] == __version__
+    assert info["toolCount"] == 40
+    assert info["status"]["connected"] is False
 
 
 @pytest.mark.asyncio

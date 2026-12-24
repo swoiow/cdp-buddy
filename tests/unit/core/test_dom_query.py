@@ -286,3 +286,9 @@ def test_engine_extracts_bounded_accessibility_tree() -> None:
             {"nodes": "bad"},
             document_url="https://example.test",
         )
+
+
+@pytest.mark.asyncio
+async def test_dom_text_uses_text_limit_not_node_limit() -> None:
+    engine = DomQueryEngine(DomQuerySettings(max_result_nodes=5, max_text_length=8))
+    assert engine._bounded_text("1234567890") == "12345678"

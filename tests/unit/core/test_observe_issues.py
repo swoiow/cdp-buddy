@@ -5,7 +5,7 @@ from __future__ import annotations
 from cdp_buddy.core.contracts import TabEvent
 from cdp_buddy.core.observe import ObservationCenter
 from cdp_buddy.core.tabs import TabManager
-from tests.core.fake_cdp import FakeCDPClient
+from tests.support.fake_cdp import FakeCDPClient
 
 
 def _event(method: str, params: dict) -> TabEvent:

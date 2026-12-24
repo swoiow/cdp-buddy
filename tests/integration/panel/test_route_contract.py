@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import pytest
+
+
+pytest.importorskip("beeapi", reason="install cdp-buddy[panel] for ASGI tests")
+
 from cdp_buddy.panel.app import app
 
 

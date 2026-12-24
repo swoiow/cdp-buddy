@@ -466,6 +466,7 @@ class FillFormResult(ContractDTO):
     filled: tuple[str, ...]
     submitted: bool
     digest: PageDigest | None = None
+    verified: bool = False
 
 
 @dataclass(frozen=True, slots=True)

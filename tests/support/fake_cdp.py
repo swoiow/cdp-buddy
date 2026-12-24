@@ -10,11 +10,12 @@ from typing import Any
 class FakeCDPClient:
     """Record commands and emit deterministic CDP events."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, cookie_response: list[dict[str, Any]] | None = None) -> None:
         self.commands: list[tuple[str, dict[str, Any], str | None]] = []
         self.events: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=100)
         self.session_ids: dict[str, str] = {}
         self._next_session = 0
+        self.cookie_response = cookie_response
 
     async def send(
         self,
@@ -63,6 +64,8 @@ class FakeCDPClient:
             }
             return {}
         if method == "Storage.getCookies":
+            if self.cookie_response is not None:
+                return {"cookies": self.cookie_response}
             return {
                 "cookies": [
                     {

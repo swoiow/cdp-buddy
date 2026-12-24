@@ -11,5 +11,7 @@ async def running_app():
     from cdp_buddy.panel.app import app
 
     await app.start()
-    yield app
-    await app.stop()
+    try:
+        yield app
+    finally:
+        await app.stop()
