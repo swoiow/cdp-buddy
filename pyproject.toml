@@ -2,7 +2,16 @@
 name = "cdp-buddy"
 dynamic = ["version"]
 description = "Chrome DevTools Protocol automation and MCP tools built on cdp_buddy"
+readme = "README.md"
 requires-python = ">=3.14"
+keywords = ["cdp", "chrome", "devtools", "browser-automation", "mcp"]
+classifiers = [
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
 dependencies = [
     "cells-cli>=0.2",
     "cells-json>=0.4",
@@ -12,6 +21,12 @@ dependencies = [
     "uvicorn>=0.35",
     "websockets>=14",
 ]
+
+[project.urls]
+Documentation = "https://github.com/swoiow/cdp-buddy#readme"
+Source = "https://github.com/swoiow/cdp-buddy"
+Issues = "https://github.com/swoiow/cdp-buddy/issues"
+"Release Notes" = "https://github.com/swoiow/cdp-buddy/releases"
 
 [project.scripts]
 cdp-buddy = "cdp_buddy.panel.cli:main"
@@ -41,4 +56,4 @@ path = "src/cdp_buddy/version.py"
 packages = ["src/cdp_buddy"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/cdp_buddy", "src/cdp_buddy/panel/static"]
+include = ["src/cdp_buddy", "src/cdp_buddy/panel/static", "README.md"]
