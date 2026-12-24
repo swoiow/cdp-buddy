@@ -1,0 +1,169 @@
+name: Delivery
+
+# Manual distribution only: PyPI and S3/R2. Pushing a tag or publishing
+# a GitHub Release never publishes to PyPI or S3 automatically. An
+# operator must dispatch this workflow manually and name a formal
+# version tag. The wheel is built here from that exact tag; GitHub
+# Release assets are never trusted or downloaded, because release
+# assets are mutable and carry no provenance check in this workflow.
+# CI and GitHub Release remain build.yml responsibilities.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Formal version tag to build and deliver (e.g. v0.7.2)'
+        type: string
+        required: true
+      publish_pypi:
+        description: 'Publish to PyPI'
+        type: boolean
+        default: true
+      publish_s3:
+        description: 'Upload to S3/R2'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: delivery-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  build:
+    name: 'REL: BUILD WHEEL'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONIOENCODING: "utf-8"
+      PYTHONUTF8: "1"
+    steps:
+      - name: Validate formal version tag
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Delivery requires a formal version tag such as v0.7.2; got: $TAG"
+            exit 1
+          fi
+
+      - name: Check out exact version tag
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Verify tag matches package version
+        run: |
+          version="$(
+            python - <<'PY'
+          import re
+          from pathlib import Path
+
+          content = Path("src/cdp_buddy/version.py").read_text(encoding="utf-8")
+          match = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', content, re.MULTILINE)
+          if match is None:
+              raise SystemExit("Unable to find __version__ in src/cdp_buddy/version.py")
+          print(match.group(1))
+          PY
+          )"
+          if [[ "v$version" != "$TAG" ]]; then
+            echo "::error::Tag $TAG does not match package version $version"
+            exit 1
+          fi
+          echo "Building $TAG from commit $(git rev-parse HEAD)"
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install build twine
+
+      - name: Build wheel from tag
+        run: python -m build --wheel --outdir dist
+
+      - name: Check exactly one wheel
+        run: |
+          mapfile -t wheels < <(find dist -maxdepth 1 -name '*.whl' -print)
+          if [[ "${#wheels[@]}" -ne 1 ]]; then
+            echo "::error::Expected exactly one wheel, found ${#wheels[@]}"
+            printf '%s\n' "${wheels[@]}"
+            exit 1
+          fi
+          python -m twine check "${wheels[@]}"
+          sha256sum "${wheels[@]}"
+
+      - name: Upload wheel for distribution jobs
+        uses: actions/upload-artifact@v7
+        with:
+          name: delivery-wheel-${{ inputs.tag }}
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 1
+
+  pypi:
+    name: 'REL: PYPI'
+    needs: build
+    if: inputs.publish_pypi
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download wheel built in this run
+        uses: actions/download-artifact@v8
+        with:
+          name: delivery-wheel-${{ inputs.tag }}
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          packages-dir: dist/
+
+  storage:
+    name: 'REL: S3/R2'
+    needs: build
+    if: inputs.publish_s3
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      S3_BUCKET: ${{ vars.S3_BUCKET || '' }}
+      S3_ENDPOINT: ${{ vars.S3_ENDPOINT || '' }}
+      S3_PREFIX: ${{ vars.S3_PREFIX || 'builds' }}
+      AWS_DEFAULT_REGION: ${{ vars.S3_REGION || 'auto' }}
+    steps:
+      - name: Validate storage configuration
+        run: |
+          if [[ -z "$AWS_ACCESS_KEY_ID" || -z "$AWS_SECRET_ACCESS_KEY" || -z "$S3_BUCKET" ]]; then
+            echo "::error::S3/R2 requires AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and S3_BUCKET."
+            exit 1
+          fi
+
+      - name: Download wheel built in this run
+        uses: actions/download-artifact@v8
+        with:
+          name: delivery-wheel-${{ inputs.tag }}
+          path: dist
+      - name: Install AWS CLI
+        run: |
+          python3 -m venv "$RUNNER_TEMP/awscli"
+          "$RUNNER_TEMP/awscli/bin/python" -m pip install awscli
+          echo "$RUNNER_TEMP/awscli/bin" >> "$GITHUB_PATH"
+
+      - name: Upload wheel to S3/R2
+        run: |
+          endpoint=()
+          if [[ -n "$S3_ENDPOINT" ]]; then endpoint=(--endpoint-url "$S3_ENDPOINT"); fi
+          aws s3 cp dist/ "s3://${S3_BUCKET%/}/${S3_PREFIX#/}/" \
+            --recursive --exclude "*" --include "*.whl" "${endpoint[@]}"
