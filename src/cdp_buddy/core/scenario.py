@@ -239,7 +239,7 @@ class ScenarioDriver:
         *,
         submit_selector: str | None = None,
         wait_selector: str | None = None,
-        timeout: float = 10.0,
+        timeout: float = 15.0,
     ) -> FillFormResult:
         """Fill many fields in one call; optionally submit and wait."""
         if not fields:
@@ -279,7 +279,7 @@ class ScenarioDriver:
         query_type: str = "css",
         wait_selector: str | None = None,
         wait_expression: str | None = None,
-        timeout: float = 10.0,
+        timeout: float = 15.0,
     ) -> RunStepsResult:
         """Click, wait for the consequence, return one digest."""
         steps: list[dict[str, Any]] = [
@@ -415,7 +415,7 @@ class ScenarioDriver:
         return str(action)
 
     async def _run_step(self, session_id: str, action: str, step: dict[str, Any]) -> str | None:
-        timeout = float(step.get("timeout", 10.0))
+        timeout = float(step.get("timeout", 15.0))
         if action == "navigate":
             result = await self.page.navigate(session_id, str(step.get("url", "")), timeout=timeout)
             return str(result.get("frameId", ""))

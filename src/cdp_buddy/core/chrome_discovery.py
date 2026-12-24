@@ -67,7 +67,7 @@ class ChromeDiscovery:
                     )
                 )
             )
-        program_w6432 = os.environ.get("ProgramW6432")
+        program_w6432 = os.environ.get("PROGRAMW6432")
         if program_w6432:
             results.extend(
                 self._path_candidates(

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -13,7 +12,12 @@ from mcp.server.mcpserver.exceptions import ToolError
 from cdp_buddy.cdp import CDPError
 from cdp_buddy.core.chrome_discovery import ChromeDiscovery
 from cdp_buddy.core.chrome_launcher import ChromeLauncher
-from cdp_buddy.core.contracts import ContractDTO, ObservationCommandResult
+from cdp_buddy.core.contracts import (
+    ConnectResult,
+    ContractDTO,
+    ObservationCommandResult,
+    TabSummary,
+)
 from cdp_buddy.core.dom_query import DomQueryEngine, DomQuerySettings
 from cdp_buddy.mcp.server import (
     CDPBrowserSession,
@@ -43,6 +47,9 @@ class SessionStub:
     def require_tabs(self) -> _TabManagerStub:
         return self.tabs
 
+    async def resolve_session(self, target_id: str) -> str:
+        return "session-1"
+
     def require_cookies(self) -> _CookieManagerStub:
         return self.cookies
 
@@ -55,8 +62,8 @@ class SessionStub:
     async def use_chrome_origin(self, chrome_origin: str) -> None:
         self.discovery = _DiscoveryStub(chrome_origin)
 
-    async def connect(self) -> dict[str, Any]:
-        return {"connected": True, "reused": False, "chromeOrigin": self.discovery.origin}
+    async def connect(self) -> ConnectResult:
+        return ConnectResult(connected=True, reused=False, chrome_origin=self.discovery.origin)
 
 
 class _DiscoveryStub:
@@ -74,21 +81,25 @@ class _ChromeLauncherStub:
         *,
         executable: str | None,
         port: int | None,
+        bind: str,
         profile_dir: str | None,
         headless: bool,
         connect: bool,
+        extra_args: list[str] | None,
     ) -> Any:
         result = _LaunchResultStub(
             port=port if isinstance(port, int) else 9345,
-            host=ChromeLauncher._select_bind_host(port),
+            host=ChromeLauncher._select_bind_host(bind),
         )
         self.launch_calls.append(
             {
                 "executable": executable,
                 "port": port,
+                "bind": bind,
                 "profile_dir": profile_dir,
                 "headless": headless,
                 "connect": connect,
+                "extra_args": extra_args,
             }
         )
         self.launch_result = result
@@ -120,17 +131,24 @@ class _TabManagerStub:
     def __init__(self, client: FakeCDPClient) -> None:
         self.client = client
         self.commands: list[tuple[str, dict[str, Any], str | None]] = []
+        self.sessions: dict[str, str] = {}
 
-    async def list_tabs(self) -> list[dict[str, str]]:
+    async def refresh(self) -> list[TabSummary]:
+        return self.list_tabs()
+
+    async def create_tab(self, url: str = "about:blank") -> Any:
+        return TabSummary(target_id="target-1", type="page", title="", url=url, attached=False)
+
+    def list_tabs(self) -> list[TabSummary]:
         return [
-            {
-                "targetId": "target-1",
-                "type": "page",
-                "title": "Example",
-                "url": "https://example.test",
-                "attached": False,
-                "sessionId": None,
-            }
+            TabSummary(
+                target_id="target-1",
+                type="page",
+                title="Example",
+                url="https://example.test",
+                attached=False,
+                session_id=None,
+            )
         ]
 
     async def send_to_tab(
@@ -238,7 +256,7 @@ class _PageDriverStub:
         expression: str,
         *,
         timeout: float,
-        poll_interval: float | None,
+        poll_interval: float | None = None,
     ) -> Any:
         return await self.evaluate(
             session_id,
@@ -253,7 +271,7 @@ class _PageDriverStub:
         *,
         query_type: str,
         timeout: float,
-        poll_interval: float | None,
+        poll_interval: float | None = None,
     ) -> Any:
         return _SelectorWaitResultStub(
             found=True,
@@ -368,6 +386,8 @@ class _DomStub:
 
 
 class _ObserveStub:
+    sessions: dict[str, Any] = {}
+
     async def observe_tab(self, target_id: str, domains: list[str]) -> Any:
         return ObservationCommandResult(
             target_id=target_id,
@@ -548,6 +568,7 @@ async def test_mcp_tools_list_contract() -> None:
     tools = await server.list_tools()
 
     assert [tool.name for tool in tools] == [
+        "server_info",
         "launch_chrome",
         "stop_chrome",
         "find_chrome",
@@ -610,9 +631,11 @@ async def test_mcp_launch_chrome_uses_dynamic_port_and_updates_origin() -> None:
         {
             "executable": None,
             "port": None,
+            "bind": "loopback",
             "profile_dir": None,
             "headless": True,
             "connect": True,
+            "extra_args": None,
         }
     ]
     assert session.discovery.origin == "http://127.0.0.1:9345"
@@ -626,22 +649,21 @@ async def test_mcp_launch_chrome_uses_dynamic_port_and_updates_origin() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("port", "expected_host"),
+    ("bind", "expected_host"),
     [
-        (None, "127.0.0.1"),
-        (9222, "127.0.0.1"),
-        ("", "0.0.0.0"),
+        ("loopback", "127.0.0.1"),
+        ("all", "0.0.0.0"),
     ],
 )
 async def test_mcp_launch_chrome_bind_host_is_loopback_unless_explicitly_approved(
-    port: int | str | None,
+    bind: str,
     expected_host: str,
 ) -> None:
     session = SessionStub()
     server = create_mcp_server(session)
-    await server.call_tool("launch_chrome", {"port": port})
+    await server.call_tool("launch_chrome", {"bind": bind})
 
-    assert session.launcher.launch_calls[-1]["port"] == port
+    assert session.launcher.launch_calls[-1]["bind"] == bind
     assert session.launcher.launch_result.host == expected_host
 
 
@@ -733,7 +755,7 @@ async def test_mcp_query_dom_uses_snapshot_only() -> None:
     session = SessionStub()
     server = create_mcp_server(session)
 
-    result = await server.call_tool("query_dom", {"session_id": "session-1"})
+    result = await server.call_tool("query_dom", {"target_id": "session-1"})
 
     assert session.tabs.commands == [
         ("DOMSnapshot.captureSnapshot", session.dom.capture_params(), "session-1")
@@ -761,9 +783,9 @@ async def test_mcp_dom_semantic_tools_use_snapshot_only() -> None:
 
     links = await server.call_tool(
         "list_links",
-        {"session_id": "session-1", "contains": "link"},
+        {"target_id": "session-1", "contains": "link"},
     )
-    forms = await server.call_tool("list_forms", {"session_id": "session-1"})
+    forms = await server.call_tool("list_forms", {"target_id": "session-1"})
 
     assert session.tabs.commands[-2] == (
         "DOMSnapshot.captureSnapshot",
@@ -800,11 +822,11 @@ async def test_mcp_dom_text_and_a11y_tools_use_structured_contracts() -> None:
 
     text = await server.call_tool(
         "extract_text_summary",
-        {"session_id": "session-1", "max_length": 12},
+        {"target_id": "session-1", "max_length": 12},
     )
     a11y = await server.call_tool(
         "capture_accessibility_tree",
-        {"session_id": "session-1", "max_depth": 2},
+        {"target_id": "session-1", "max_depth": 2},
     )
 
     assert session.tabs.commands[-2] == (
@@ -849,7 +871,7 @@ async def test_mcp_search_dom_delegates_to_page_driver() -> None:
     result = await server.call_tool(
         "search_dom",
         {
-            "session_id": "session-1",
+            "target_id": "session-1",
             "selector": "a.link",
             "query_type": "css",
             "limit": 20,
@@ -893,6 +915,10 @@ async def test_mcp_browser_status_defaults_to_disconnected() -> None:
     assert parsed == {
         "connected": False,
         "chromeOrigin": "http://127.0.0.1:9222",
+        "tabCount": 0,
+        "attachedCount": 0,
+        "observingTargets": [],
+        "chromeVersion": None,
     }
 
 
@@ -903,29 +929,28 @@ async def test_mcp_page_tools_call_page_driver() -> None:
 
     await server.call_tool(
         "navigate_tab",
-        {"session_id": "session-1", "url": "https://example.test/", "timeout": 3},
+        {"target_id": "session-1", "url": "https://example.test/", "timeout": 3},
     )
     await server.call_tool(
         "evaluate_tab_script",
-        {"session_id": "session-1", "expression": "1 + 1", "await_promise": False},
+        {"target_id": "session-1", "expression": "1 + 1", "await_promise": False},
     )
     await server.call_tool(
         "wait_for_expression",
-        {"session_id": "session-1", "expression": "true", "timeout": 1},
+        {"target_id": "session-1", "expression": "true", "timeout": 1},
     )
     selector = await server.call_tool(
         "wait_for_selector",
         {
-            "session_id": "session-1",
+            "target_id": "session-1",
             "selector": "a.link",
             "query_type": "css",
             "timeout": 1,
-            "poll_interval": 0.05,
         },
     )
     screenshot = await server.call_tool(
         "capture_screenshot",
-        {"session_id": "session-1", "image_format": "png"},
+        {"target_id": "session-1", "image_format": "png"},
     )
 
     assert session.tabs.commands == [
@@ -964,7 +989,7 @@ async def test_mcp_evaluate_tab_script_returns_structured_result() -> None:
 
     result = await server.call_tool(
         "evaluate_tab_script",
-        {"session_id": "session-1", "expression": "1 + 1", "await_promise": False},
+        {"target_id": "session-1", "expression": "1 + 1", "await_promise": False},
     )
 
     assert json.loads(result.content[0].text) == {
@@ -1054,3 +1079,39 @@ class _FakeTabEvent:
     method: str
     session_id: str = "session-1"
     params: dict[str, Any] = None  # type: ignore[assignment]
+
+
+@pytest.mark.asyncio
+async def test_server_info_reports_distribution_version_or_unknown(monkeypatch) -> None:
+    from importlib import metadata
+
+    session = CDPBrowserSession("http://127.0.0.1:9222")
+    server = create_mcp_server(session)
+    monkeypatch.setattr(metadata, "version", lambda name: "0.7.1")
+    info = json.loads((await server.call_tool("server_info", {})).content[0].text)
+    assert info["version"] == "0.7.1"
+    assert info["toolCount"] == 40
+    assert info["status"]["connected"] is False
+
+    def missing(name):
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(metadata, "version", missing)
+    info = json.loads((await server.call_tool("server_info", {})).content[0].text)
+    assert info["version"] == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_resolve_session_delegates_to_tab_manager_for_reuse() -> None:
+    from cdp_buddy.core.tabs import TabManager
+
+    session = CDPBrowserSession("http://127.0.0.1:9222")
+    client = FakeCDPClient()
+    session.tabs = TabManager(client)
+    await session.tabs.start()
+    try:
+        assert await session.resolve_session("target-1") == "session-1"
+        assert await session.resolve_session("target-1") == "session-1"
+        assert sum(cmd[0] == "Target.attachToTarget" for cmd in client.commands) == 1
+    finally:
+        await session.tabs.stop()

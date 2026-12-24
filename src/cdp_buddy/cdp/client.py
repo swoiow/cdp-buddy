@@ -31,7 +31,7 @@ class CDPCommandError(CDPError):
         self.data = data
 
 
-class CDPConnectionClosed(CDPError):
+class CDPConnectionClosed(CDPError):  # noqa
     """The CDP WebSocket is closed or was never opened."""
 
 
@@ -173,6 +173,9 @@ class CDPWebSocketClient:
             async with self._send_lock:
                 await self._websocket.send(message)
             return await asyncio.wait_for(future, timeout=self.timeout)
+        except websockets.ConnectionClosed as exc:
+            # Never leak transport exceptions across the CDP boundary.
+            raise CDPConnectionClosed(f"Chrome WebSocket disconnected: {exc}") from exc
         except TimeoutError as exc:
             raise CDPError(f"CDP command timed out: {method}") from exc
         finally:

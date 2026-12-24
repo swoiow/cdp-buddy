@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import importlib.util
 from pathlib import Path
 from typing import Any
@@ -81,7 +80,7 @@ class _SmokeFakeCDPClient(FakeCDPClient):
     def __init__(self) -> None:
         super().__init__()
         self.closed = False
-        self.ready_waiters: list[asyncio.Future[bool]] = []
+        self.navigation_states: dict[str, dict[str, Any]] = {}
 
     async def connect(self) -> None:
         return None
@@ -94,6 +93,15 @@ class _SmokeFakeCDPClient(FakeCDPClient):
         session_id: str | None = None,
     ) -> dict[str, Any]:
         call_params = dict(params or {})
+        if method not in {
+            "Target.getTargets",
+            "Target.createTarget",
+            "Page.enable",
+            "Page.navigate",
+            "Runtime.evaluate",
+            "DOMSnapshot.captureSnapshot",
+        }:
+            return await super().send(method, call_params, session_id=session_id)
         self.commands.append((method, call_params, session_id))
         if method == "Target.getTargets":
             return {
@@ -128,17 +136,27 @@ class _SmokeFakeCDPClient(FakeCDPClient):
             )
             return {}
         if method == "Page.navigate":
+            assert session_id is not None
+            before = self.navigation_states.get(session_id, {})
+            self.navigation_states[session_id] = {
+                "href": call_params["url"],
+                "readyState": "complete",
+                "timeOrigin": before.get("timeOrigin", 0) + 1,
+            }
             return {"frameId": "frame-1", "loaderId": "loader-1"}
         if method == "Runtime.evaluate":
-            assert self.ready_waiters, "navigation completion callback was not registered"
-            self.ready_waiters.pop(0).set_result(True)
-            return {"result": {"type": "boolean", "value": True}}
+            assert session_id is not None
+            assert "performance.timeOrigin" in call_params["expression"]
+            state = self.navigation_states.get(
+                session_id, {"href": "about:blank", "readyState": "complete", "timeOrigin": 0}
+            )
+            return {"result": {"type": "object", "value": state}}
         if method == "DOMSnapshot.captureSnapshot":
             session = session_id or ""
             if session.endswith("1"):
                 return _main_snapshot("target-1", "tab-a", "Alpha")
             return _main_snapshot("target-2", "tab-b", "Beta")
-        return await super().send(method, call_params, session_id=session_id)
+        raise AssertionError(f"unhandled fake command: {method}")
 
     async def close(self) -> None:
         self.closed = True
@@ -177,7 +195,7 @@ def test_chrome_command_is_sandbox_preserving_and_isolated(smoke: Any) -> None:
 
     assert command[0] == "C:/Chrome/chrome.exe"
     assert "--remote-debugging-port=9333" in command
-    assert "--user-data-dir=C:\\profiles\\smoke" in command
+    assert f"--user-data-dir={Path('C:/profiles/smoke')}" in command
     assert "--headless=new" in command
     assert "about:blank" in command
     assert "--in-process-gpu" in command
@@ -196,7 +214,6 @@ def test_chrome_command_is_sandbox_preserving_and_isolated(smoke: Any) -> None:
 async def test_run_smoke_covers_tab_dom_cookie_and_event_contract(smoke: Any) -> None:
     process = _RunningProcess()
     client = _SmokeFakeCDPClient()
-    client.ready_waiters = [asyncio.get_running_loop().create_future() for _ in range(2)]
 
     report = await smoke.run_smoke(
         "unused-chrome",
@@ -237,13 +254,24 @@ async def test_run_smoke_covers_tab_dom_cookie_and_event_contract(smoke: Any) ->
 
     snapshot_calls = [item for item in client.commands if item[0] == "DOMSnapshot.captureSnapshot"]
     assert [item[2] for item in snapshot_calls] == ["session-1", "session-2"]
+    for session_id in ("session-1", "session-2"):
+        navigation_calls = [
+            method
+            for method, _, sid in client.commands
+            if sid == session_id and method in {"Runtime.evaluate", "Page.navigate"}
+        ]
+        assert navigation_calls == ["Runtime.evaluate", "Page.navigate", "Runtime.evaluate"]
+    assert [
+        params["sessionId"]
+        for method, params, _ in client.commands
+        if method == "Target.detachFromTarget"
+    ] == ["session-1", "session-2"]
 
 
 @pytest.mark.asyncio
 async def test_verify_smoke_report_rejects_disconnected_report(smoke: Any) -> None:
     process = _RunningProcess()
     client = _SmokeFakeCDPClient()
-    client.ready_waiters = [asyncio.get_running_loop().create_future() for _ in range(2)]
 
     report = await smoke.run_smoke(
         "unused-chrome",
@@ -285,7 +313,6 @@ async def test_run_smoke_reports_chrome_exit_without_transport(smoke: Any) -> No
 async def test_run_smoke_connect_only_uses_external_supervisor(smoke: Any) -> None:
     process = smoke._ExternalProcess()
     client = _SmokeFakeCDPClient()
-    client.ready_waiters = [asyncio.get_running_loop().create_future() for _ in range(2)]
 
     report = await smoke.run_smoke(
         "unused-chrome",

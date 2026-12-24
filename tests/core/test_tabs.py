@@ -146,3 +146,51 @@ async def test_tab_manager_event_pump_survives_listener_error() -> None:
 
     assert received == ["Network.requestWillBeSent", "Network.responseReceived"]
     await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_attach_reuses_one_flat_session() -> None:
+    class DelayedClient(FakeCDPClient):
+        async def send(self, method, params=None, *, session_id=None):
+            if method == "Target.attachToTarget":
+                await asyncio.sleep(0)
+            return await super().send(method, params, session_id=session_id)
+
+    client = DelayedClient()
+    manager = TabManager(client)
+    await manager.start()
+    try:
+        results = await asyncio.gather(*(manager.attach_tab("target-1") for _ in range(16)))
+        assert {result.session_id for result in results} == {"session-1"}
+        assert manager.sessions == {"target-1": "session-1"}
+        assert manager.targets_by_session == {"session-1": "target-1"}
+        assert sum(cmd[0] == "Target.attachToTarget" for cmd in client.commands) == 1
+    finally:
+        await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_late_detach_does_not_remove_current_session() -> None:
+    client = FakeCDPClient()
+    manager = TabManager(client)
+    await manager.start()
+    try:
+        await manager.attach_tab("target-1")
+        await client.events.put(
+            {
+                "method": "Target.attachedToTarget",
+                "params": {"targetInfo": {"targetId": "target-1"}, "sessionId": "replacement"},
+            }
+        )
+        await asyncio.sleep(0)
+        await client.events.put(
+            {
+                "method": "Target.detachedFromTarget",
+                "params": {"sessionId": "session-1"},
+            }
+        )
+        await asyncio.sleep(0)
+        assert manager.sessions == {"target-1": "replacement"}
+        assert manager.targets_by_session == {"replacement": "target-1"}
+    finally:
+        await manager.stop()

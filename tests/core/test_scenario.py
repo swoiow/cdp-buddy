@@ -9,8 +9,6 @@ import pytest
 from cdp_buddy.core.input import InputDriver
 from cdp_buddy.core.page import PageDriver
 from cdp_buddy.core.scenario import ScenarioDriver, ScenarioError
-from cdp_buddy.core.tabs import TabManager
-from tests.core.fake_cdp import FakeCDPClient
 from tests.core.test_input import RecordingTabs
 
 

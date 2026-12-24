@@ -64,3 +64,17 @@ def test_module_dispatch_reports_missing_panel(capsys: pytest.CaptureFixture[str
     output = capsys.readouterr()
     assert "panel extras are not installed" in output.err
     assert "python -m cdp_buddy.mcp.cli" in output.err
+
+
+def test_mcp_cli_version_matches_distribution() -> None:
+    from cdp_buddy import package_version
+
+    result = subprocess.run(
+        [sys.executable, "-m", "cdp_buddy", "mcp", "--version"],
+        cwd=ROOT / "src",
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+    assert package_version() in result.stdout

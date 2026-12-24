@@ -56,16 +56,18 @@ class TabManager:
                 await self._pump_task
             self._pump_task = None
 
-        for session_id in list(self.targets_by_session):
-            await self._detach(session_id)
+        async with self._lock:
+            for session_id in list(self.targets_by_session):
+                # A previously stopped Chrome may already have detached.
+                await self._detach(session_id)
 
-        if self._event_queue is not None:
-            self.client.unsubscribe(self._event_queue)
-            self._event_queue = None
+            if self._event_queue is not None:
+                self.client.unsubscribe(self._event_queue)
+                self._event_queue = None
 
-        self.targets.clear()
-        self.sessions.clear()
-        self.targets_by_session.clear()
+            self.targets.clear()
+            self.sessions.clear()
+            self.targets_by_session.clear()
 
     def on_event(self, listener: Callable[[TabEvent], Awaitable[None]]) -> None:
         """Register an async listener for attributed tab events."""
@@ -132,35 +134,39 @@ class TabManager:
     @traced
     async def close_tab(self, target_id: str) -> TabCommandResult:
         """Close a tab and detach the managed session when present."""
-        self._require_known_target(target_id)
-        session_id = self.sessions.get(target_id)
-        if session_id is not None:
-            await self._detach(session_id)
-        await self.client.send("Target.closeTarget", {"targetId": target_id})
         async with self._lock:
+            self._require_known_target(target_id)
+            session_id = self.sessions.get(target_id)
+            if session_id is not None:
+                await self._detach(session_id)
+            await self.client.send("Target.closeTarget", {"targetId": target_id})
             self.targets.pop(target_id, None)
-            self.sessions.pop(target_id, None)
+            session_id = self.sessions.get(target_id)
+            if session_id is not None:
+                self._forget_session(session_id)
         return TabCommandResult(target_id=target_id, success=True)
 
     @traced
     async def attach_tab(self, target_id: str) -> TabCommandResult:
         """Attach to a tab using flat session mode."""
-        self._require_known_target(target_id)
+        # The existing registry lock owns the entire attach handshake, not
+        # just the dictionary updates. Concurrent MCP callers must reuse the
+        # one flat session rather than issue duplicate Target.attachToTarget.
         async with self._lock:
+            self._require_known_target(target_id)
             existing = self.sessions.get(target_id)
             if existing is not None:
                 return TabCommandResult(target_id=target_id, success=True, session_id=existing)
 
-        result = await self.client.send(
-            "Target.attachToTarget", {"targetId": target_id, "flatten": True}
-        )
-        if not result.get("sessionId"):
-            raise TabManagerError("Target.attachToTarget returned no sessionId")
-        session_id = str(result["sessionId"])
-        async with self._lock:
-            self.sessions[target_id] = session_id
-            self.targets_by_session[session_id] = target_id
-        return TabCommandResult(target_id=target_id, success=True, session_id=session_id)
+            result = await self.client.send(
+                "Target.attachToTarget", {"targetId": target_id, "flatten": True}
+            )
+            if not result.get("sessionId"):
+                raise TabManagerError("Target.attachToTarget returned no sessionId")
+            session_id = str(result["sessionId"])
+            self._require_known_target(target_id)
+            self._remember_session(target_id, session_id)
+            return TabCommandResult(target_id=target_id, success=True, session_id=session_id)
 
     @traced
     async def send_to_tab(
@@ -179,16 +185,23 @@ class TabManager:
             session_id=session_id,
         )
 
-    async def _detach(self, session_id: str) -> None:
+    def _remember_session(self, target_id: str, session_id: str) -> None:
+        previous = self.sessions.get(target_id)
+        if previous is not None and previous != session_id:
+            self._forget_session(previous)
+        self.sessions[target_id] = session_id
+        self.targets_by_session[session_id] = target_id
+
+    def _forget_session(self, session_id: str) -> None:
         target_id = self.targets_by_session.pop(session_id, None)
-        if target_id is not None:
+        if target_id is not None and self.sessions.get(target_id) == session_id:
             self.sessions.pop(target_id, None)
-        try:
+
+    async def _detach(self, session_id: str) -> None:
+        self._forget_session(session_id)
+        # A closed target or disconnected browser may have removed the session.
+        with contextlib.suppress(CDPError):
             await self.client.send("Target.detachFromTarget", {"sessionId": session_id})
-        except CDPError:
-            # A closed target or disconnected browser can already have removed
-            # the session. The local registry is authoritative for cleanup.
-            pass
 
     def _require_known_target(self, target_id: str) -> None:
         if target_id not in self.targets:
@@ -215,16 +228,13 @@ class TabManager:
             params = event.get("params", {})
             target_id = str(params.get("targetInfo", {}).get("targetId", ""))
             session_id = str(params.get("sessionId", ""))
-            if target_id and session_id:
-                self.sessions[target_id] = session_id
-                self.targets_by_session[session_id] = target_id
+            if target_id in self.targets and session_id:
+                self._remember_session(target_id, session_id)
             return
 
         if method == "Target.detachedFromTarget":
             session_id = str(event.get("params", {}).get("sessionId", ""))
-            target_id = self.targets_by_session.pop(session_id, None)
-            if target_id is not None:
-                self.sessions.pop(target_id, None)
+            self._forget_session(session_id)
             return
 
         if method == "Target.targetCreated" or method == "Target.targetInfoChanged":

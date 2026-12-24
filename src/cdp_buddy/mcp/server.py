@@ -37,9 +37,11 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
+from cdp_buddy import package_version
 from cdp_buddy.cdp import CDPDiscovery, CDPError, CDPWebSocketClient
 from cdp_buddy.core.chrome_discovery import ChromeDiscovery
 from cdp_buddy.core.chrome_launcher import ChromeLauncher
+from cdp_buddy.core.contracts import ConnectResult, ExpressionWaitResult
 from cdp_buddy.core.cookies import CookieManager
 from cdp_buddy.core.dom_query import DomQueryEngine
 from cdp_buddy.core.input import InputDriver
@@ -88,42 +90,90 @@ class CDPBuddyTools:
     async def launch_chrome(
         self,
         executable: str | None = None,
-        port: int | str | None = None,
+        port: int | None = None,
+        bind: str = "loopback",
         profile_dir: str | None = None,
         headless: bool = False,
         connect: bool = False,
+        extra_args: list[str] | None = None,
     ) -> dict[str, Any]:
         result = self.session.launcher.launch(
             executable=executable,
             port=port,
+            bind=bind,
             profile_dir=profile_dir,
             headless=headless,
             connect=connect,
+            extra_args=extra_args,
         )
         await self.session.use_chrome_origin(result.chrome_origin)
         connected = False
         if connect:
             await self.session.connect()
             connected = self.session.client is not None
+            if connected and not await self.session.require_tabs().refresh():
+                # Fresh headless Chrome may start with zero page targets;
+                # an agent should not have to discover that by empty list.
+                await self.session.require_tabs().create_tab()
         return (result).to_dict() | {"connected": connected}
 
     async def stop_chrome(self) -> dict[str, Any]:
-        return self.session.launcher.stop()
+        return (self.session.launcher.stop()).to_dict()
 
     async def find_chrome(self) -> dict[str, Any]:
         return (ChromeDiscovery().discover()).to_dict()
 
-    async def browser_status(self) -> dict[str, Any]:
+    async def server_info(self) -> dict[str, Any]:
+        """First call for a cold agent: identity, workflow, live state."""
+        status = await self.browser_status()
         return {
-            "connected": self.session.client is not None,
-            "chromeOrigin": self.session.discovery.origin,
+            "name": "cdp-buddy",
+            "version": package_version(),
+            "toolCount": len(_TOOL_CONTRACTS),
+            "identity": "target_id (from list_tabs/create_tab); "
+            "attaching is automatic, there is no session_id to manage",
+            "workflow": [
+                "launch_chrome(connect=true) or connect_browser",
+                "list_tabs / create_tab to get target_id",
+                "page_digest(target_id) to observe",
+                "run_steps / fill_form / click_and_wait to act",
+                "extract_list to read structured data",
+            ],
+            "status": status,
         }
 
+    async def browser_status(self) -> dict[str, Any]:
+        session = self.session
+        status: dict[str, Any] = {
+            "connected": session.client is not None,
+            "chromeOrigin": session.discovery.origin,
+            "tabCount": 0,
+            "attachedCount": 0,
+            "observingTargets": [],
+            "chromeVersion": None,
+        }
+        if session.tabs is not None:
+            status["tabCount"] = len(session.tabs.list_tabs())
+            status["attachedCount"] = len(session.tabs.sessions)
+        if session.observe is not None:
+            status["observingTargets"] = sorted(session.observe.sessions)
+        if session.client is not None:
+            try:
+                version = await session.discovery.version()
+                status["chromeVersion"] = version.get("Browser")
+            except Exception:
+                # Status must never fail because version probing did.
+                pass
+        return status
+
     async def connect_browser(self) -> dict[str, Any]:
-        return await self.session.connect()
+        return (await self.session.connect()).to_dict()
 
     async def list_tabs(self) -> list[dict[str, Any]]:
-        return [(tab).to_dict() for tab in self.session.require_tabs().list_tabs()]
+        # Refresh first: a just-launched Chrome may register its first
+        # page target after connect, and stale registries mislead agents.
+        tabs = await self.session.require_tabs().refresh()
+        return [(tab).to_dict() for tab in tabs]
 
     async def create_tab(self, url: str = "about:blank") -> dict[str, Any]:
         return (await self.session.require_tabs().create_tab(url=url)).to_dict()
@@ -154,9 +204,10 @@ class CDPBuddyTools:
             {
                 "seq": event.seq,
                 "targetId": event.target_id,
-                "sessionId": event.session_id,
                 "method": event.method,
-                "params": event.params,
+                # Compact projection: raw params are a token sink; the
+                # summary keeps the debugging signal at bounded size.
+                "summary": json.dumps(event.params, ensure_ascii=False)[:200],
                 "receivedAt": event.received_at,
             }
             for event in events
@@ -199,7 +250,7 @@ class CDPBuddyTools:
 
     async def query_dom(
         self,
-        session_id: str,
+        target_id: str,
         tag: str | None = None,
         attribute_name: str | None = None,
         attribute_value: str | None = None,
@@ -207,6 +258,7 @@ class CDPBuddyTools:
         clickable_only: bool = False,
         document_url: str | None = None,
     ) -> list[dict[str, Any]]:
+        session_id = await self.session.resolve_session(target_id)
         tabs = self.session.require_tabs()
         dom = self.session.dom
         snapshot = await tabs.send_to_tab(
@@ -234,11 +286,12 @@ class CDPBuddyTools:
 
     async def search_dom(
         self,
-        session_id: str,
+        target_id: str,
         selector: str,
         query_type: str = "css",
         limit: int = 100,
     ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
         return (
             await self.session.require_page().search_dom(
                 session_id, selector, query_type=query_type, limit=limit
@@ -247,10 +300,11 @@ class CDPBuddyTools:
 
     async def list_links(
         self,
-        session_id: str,
+        target_id: str,
         contains: str | None = None,
         document_url: str | None = None,
     ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
         dom = self.session.dom
         indexes = await self._capture_dom_snapshot(session_id)
         result = dom.list_links(
@@ -262,9 +316,10 @@ class CDPBuddyTools:
 
     async def list_forms(
         self,
-        session_id: str,
+        target_id: str,
         document_url: str | None = None,
     ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
         dom = self.session.dom
         indexes = await self._capture_dom_snapshot(session_id)
         result = dom.list_forms(
@@ -275,10 +330,11 @@ class CDPBuddyTools:
 
     async def extract_text_summary(
         self,
-        session_id: str,
+        target_id: str,
         document_url: str | None = None,
         max_length: int | None = None,
     ) -> list[dict[str, Any]]:
+        session_id = await self.session.resolve_session(target_id)
         dom = self.session.dom
         indexes = await self._capture_dom_snapshot(session_id)
         return [
@@ -292,10 +348,11 @@ class CDPBuddyTools:
 
     async def capture_accessibility_tree(
         self,
-        session_id: str,
+        target_id: str,
         document_url: str | None = None,
         max_depth: int = 3,
     ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
         tabs = self.session.require_tabs()
         dom = self.session.dom
         indexes = await self._capture_dom_snapshot(session_id)
@@ -314,10 +371,11 @@ class CDPBuddyTools:
 
     async def navigate_tab(
         self,
-        session_id: str,
+        target_id: str,
         url: str,
         timeout: float = 15.0,
     ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
         return await self.session.require_page().navigate(
             session_id,
             url,
@@ -326,10 +384,11 @@ class CDPBuddyTools:
 
     async def evaluate_tab_script(
         self,
-        session_id: str,
+        target_id: str,
         expression: str,
         await_promise: bool = True,
     ) -> Any:
+        session_id = await self.session.resolve_session(target_id)
         return (
             await self.session.require_page().evaluate_script(
                 session_id,
@@ -340,42 +399,42 @@ class CDPBuddyTools:
 
     async def wait_for_expression(
         self,
-        session_id: str,
+        target_id: str,
         expression: str,
-        timeout: float = 10.0,
-        poll_interval: float | None = None,
-    ) -> Any:
-        return await self.session.require_page().wait_for_expression(
+        timeout: float = 15.0,
+    ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
+        value = await self.session.require_page().wait_for_expression(
             session_id,
             expression,
             timeout=timeout,
-            poll_interval=poll_interval,
         )
+        return ExpressionWaitResult(value=value).to_dict()
 
     async def wait_for_selector(
         self,
-        session_id: str,
+        target_id: str,
         selector: str,
         query_type: str = "css",
-        timeout: float = 10.0,
-        poll_interval: float | None = None,
+        timeout: float = 15.0,
     ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
         return (
             await self.session.require_page().wait_for_selector(
                 session_id,
                 selector,
                 query_type=query_type,
                 timeout=timeout,
-                poll_interval=poll_interval,
             )
         ).to_dict()
 
     async def capture_screenshot(
         self,
-        session_id: str,
+        target_id: str,
         image_format: str = "png",
         capture_beyond_viewport: bool = True,
     ) -> dict[str, str]:
+        session_id = await self.session.resolve_session(target_id)
         screenshot = await self.session.require_page().screenshot(
             session_id,
             image_format=image_format,
@@ -388,10 +447,11 @@ class CDPBuddyTools:
 
     async def capture_pdf(
         self,
-        session_id: str,
+        target_id: str,
         landscape: bool = False,
         print_background: bool = True,
     ) -> dict[str, str]:
+        session_id = await self.session.resolve_session(target_id)
         document = await self.session.require_page().pdf(
             session_id, landscape=landscape, print_background=print_background
         )
@@ -402,7 +462,7 @@ class CDPBuddyTools:
 
     async def click_element(
         self,
-        session_id: str,
+        target_id: str,
         selector: str | None = None,
         query_type: str = "css",
         x: float | None = None,
@@ -410,6 +470,7 @@ class CDPBuddyTools:
         button: str = "left",
         click_count: int = 1,
     ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
         return (
             await self.session.require_input().click(
                 session_id,
@@ -424,11 +485,12 @@ class CDPBuddyTools:
 
     async def type_text(
         self,
-        session_id: str,
+        target_id: str,
         text: str,
         selector: str | None = None,
         query_type: str = "css",
     ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
         return (
             await self.session.require_input().type_text(
                 session_id, text, selector=selector, query_type=query_type
@@ -437,17 +499,18 @@ class CDPBuddyTools:
 
     async def press_key(
         self,
-        session_id: str,
+        target_id: str,
         key: str,
         modifiers: int = 0,
     ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
         return (
             await self.session.require_input().press_key(session_id, key, modifiers=modifiers)
         ).to_dict()
 
     async def scroll_tab(
         self,
-        session_id: str,
+        target_id: str,
         delta_x: float = 0,
         delta_y: float = 600,
         selector: str | None = None,
@@ -455,6 +518,7 @@ class CDPBuddyTools:
         x: float | None = None,
         y: float | None = None,
     ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
         return (
             await self.session.require_input().scroll(
                 session_id,
@@ -469,12 +533,13 @@ class CDPBuddyTools:
 
     async def page_digest(
         self,
-        session_id: str,
+        target_id: str,
         max_text: int = 2000,
         max_links: int = 30,
         max_actionable: int = 30,
         observe: bool = True,
     ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
         return (
             await self.session.require_scenario().page_digest(
                 session_id,
@@ -487,11 +552,12 @@ class CDPBuddyTools:
 
     async def run_steps(
         self,
-        session_id: str,
+        target_id: str,
         steps: list[dict[str, Any]],
         stop_on_error: bool = True,
         digest_mode: str = "full",
     ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
         return (
             await self.session.require_scenario().run_steps(
                 session_id,
@@ -503,12 +569,13 @@ class CDPBuddyTools:
 
     async def fill_form(
         self,
-        session_id: str,
+        target_id: str,
         fields: list[dict[str, Any]],
         submit_selector: str | None = None,
         wait_selector: str | None = None,
-        timeout: float = 10.0,
+        timeout: float = 15.0,
     ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
         return (
             await self.session.require_scenario().fill_form(
                 session_id,
@@ -521,13 +588,14 @@ class CDPBuddyTools:
 
     async def click_and_wait(
         self,
-        session_id: str,
+        target_id: str,
         selector: str,
         query_type: str = "css",
         wait_selector: str | None = None,
         wait_expression: str | None = None,
-        timeout: float = 10.0,
+        timeout: float = 15.0,
     ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
         return (
             await self.session.require_scenario().click_and_wait(
                 session_id,
@@ -541,12 +609,13 @@ class CDPBuddyTools:
 
     async def extract_list(
         self,
-        session_id: str,
+        target_id: str,
         selector: str,
         fields: dict[str, str] | None = None,
         max_items: int = 50,
         max_text: int = 300,
     ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
         return (
             await self.session.require_scenario().extract_list(
                 session_id,
@@ -599,10 +668,11 @@ class CDPBuddyTools:
 
     async def send_tab_command(
         self,
-        session_id: str,
+        target_id: str,
         method: str,
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        session_id = await self.session.resolve_session(target_id)
         return await self.session.require_tabs().send_to_tab(session_id, method, params)
 
     async def _capture_dom_snapshot(self, session_id: str) -> list[Any]:
@@ -618,18 +688,24 @@ class CDPBuddyTools:
 
 _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
     (
+        "server_info",
+        (
+            "Call first: product identity, the target_id identity model "
+            "(attaching is automatic), the recommended workflow, and live "
+            "connection state."
+        ),
+        ToolAnnotations(read_only_hint=True),
+    ),
+    (
         "launch_chrome",
         (
             "Start a dedicated Chrome process for CDP and wait for /json/version. "
-            "port=None requests a free dynamic loopback port; an integer pins the "
-            'loopback-only debugging port; the special string port="" opts into '
-            "binding all interfaces on 0.0.0.0 and must be requested only after "
-            "the user explicitly approves remote access. Client discovery still "
-            "reports http://127.0.0.1:<port>. "
-            "The default profile directory is "
-            "~/.cdp-buddy-profile, falling back to .cdp-buddy-profile in the "
-            "project directory when home is not writable. Ask the user for a path "
-            "only when they request a custom profile location."
+            "port=None requests a free dynamic port; an integer pins it. "
+            "bind=loopback (default) or bind=all for 0.0.0.0, which exposes CDP "
+            "to the network and requires explicit user approval. extra_args are "
+            "passed to Chrome verbatim (e.g. --no-sandbox in containers). "
+            "The default profile directory is ~/cdp-buddy/cdp-buddy-profile. "
+            "Ask the user for a path only when they request a custom profile."
         ),
         ToolAnnotations(read_only_hint=False, idempotent_hint=False),
     ),
@@ -648,18 +724,22 @@ _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
             "Returns a suggested profile directory; creation is deferred to an explicit "
             "launch action. When the user asks where to place the profile, ask for a path "
             "only when they want a custom location. Otherwise default to "
-            "~/.cdp-buddy-profile, or .cdp-buddy-profile under the current project when the "
+            "~/cdp-buddy/cdp-buddy-profile, or .cdp-buddy-profile under the current project when the "
             "home directory is not writable."
         ),
         ToolAnnotations(read_only_hint=True, idempotent_hint=True),
     ),
     ("browser_status", "Return whether the MCP server is connected to Chrome.", None),
     ("connect_browser", "Connect to the Chrome browser-level CDP endpoint.", None),
-    ("list_tabs", "List page tabs, including attachment and flat session identity.", None),
-    ("create_tab", "Create a browser tab without attaching to it.", None),
+    ("list_tabs", "List page tabs; targetId is the identity every other tool takes.", None),
+    ("create_tab", "Create a browser tab and return its targetId.", None),
     ("activate_tab", "Bring one tab to the foreground by target id.", None),
     ("close_tab", "Close one tab and detach its managed session.", None),
-    ("attach_tab", "Attach to one tab using a flat CDP session.", None),
+    (
+        "attach_tab",
+        "Attach to one tab explicitly; normally unnecessary, tools attach automatically.",
+        None,
+    ),
     (
         "list_tab_events",
         "Read attributed tab events from a bounded in-memory log.",
@@ -689,11 +769,15 @@ _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
         ),
         ToolAnnotations(read_only_hint=True),
     ),
-    ("query_dom", "Capture a DOM snapshot in one attached tab and query it.", None),
+    (
+        "query_dom",
+        "Capture a DOM snapshot and query by tag/attribute/text filters. Prefer search_dom when you already have a CSS/XPath selector.",
+        None,
+    ),
     (
         "search_dom",
         (
-            "Search the live DOM of one attached tab with a CSS selector or XPath "
+            "Search the live DOM of one tab (by target_id) with a CSS selector or XPath "
             "expression. Chrome evaluates the query directly; output is bounded and "
             "failures return a structured error summary."
         ),
@@ -702,7 +786,7 @@ _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
     (
         "list_links",
         (
-            "Capture a fresh DOM snapshot in one attached tab and return a bounded "
+            "Capture a fresh DOM snapshot in one tab (by target_id) and return a bounded "
             "list of links. Results reflect the snapshot moment only."
         ),
         ToolAnnotations(read_only_hint=True),
@@ -710,7 +794,7 @@ _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
     (
         "list_forms",
         (
-            "Capture a fresh DOM snapshot in one attached tab and return a bounded "
+            "Capture a fresh DOM snapshot in one tab (by target_id) and return a bounded "
             "list of forms and controls. Results reflect the snapshot moment only."
         ),
         ToolAnnotations(read_only_hint=True),
@@ -718,7 +802,7 @@ _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
     (
         "extract_text_summary",
         (
-            "Capture a fresh DOM snapshot in one attached tab and return bounded "
+            "Capture a fresh DOM snapshot in one tab (by target_id) and return bounded "
             "document text summaries. This is not article extraction."
         ),
         ToolAnnotations(read_only_hint=True),
@@ -726,51 +810,51 @@ _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
     (
         "capture_accessibility_tree",
         (
-            "Capture the full accessibility tree for one attached tab and return a "
+            "Capture the full accessibility tree for one tab (by target_id) and return a "
             "depth-bounded semantic view. Results reflect the capture moment only."
         ),
         ToolAnnotations(read_only_hint=True),
     ),
     (
         "navigate_tab",
-        "Navigate an attached tab and wait for its document to load.",
+        "Navigate a tab (by target_id) and wait for its document to load.",
         ToolAnnotations(destructive_hint=False, idempotent_hint=False),
     ),
     (
         "evaluate_tab_script",
         (
-            "Evaluate JavaScript in one attached tab and return its value. This "
+            "Evaluate JavaScript in one tab (by target_id) and return its value. This "
             "executes arbitrary page JavaScript and can change page or network state."
         ),
         ToolAnnotations(destructive_hint=False, idempotent_hint=False),
     ),
     (
         "wait_for_expression",
-        "Poll a JavaScript predicate in one attached tab until it becomes truthy.",
+        "Poll a JavaScript predicate in one tab (by target_id) until it becomes truthy.",
         None,
     ),
     (
         "wait_for_selector",
         (
-            "Poll one attached tab until a CSS selector or XPath expression "
+            "Poll one tab (by target_id) until a CSS selector or XPath expression "
             "matches the live DOM. Timeout returns found=false and timedOut=true."
         ),
         ToolAnnotations(read_only_hint=True),
     ),
     (
         "capture_screenshot",
-        "Capture a screenshot of one attached tab as base64 data.",
+        "Capture a screenshot of one tab (by target_id) as base64 data.",
         ToolAnnotations(read_only_hint=True),
     ),
     (
         "capture_pdf",
-        "Print one attached tab to PDF and return it as base64 data.",
+        "Print one tab (by target_id) to PDF and return it as base64 data.",
         ToolAnnotations(read_only_hint=True),
     ),
     (
         "click_element",
         (
-            "Trusted mouse click on one attached tab: pass a CSS selector or "
+            "Trusted mouse click on one tab (by target_id): pass a CSS selector or "
             "XPath (query_type) to click the element center after scrolling it "
             "into view, or x/y viewport coordinates. Input-domain events are "
             "trusted, unlike synthetic JavaScript events."
@@ -780,7 +864,7 @@ _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
     (
         "type_text",
         (
-            "Insert text as trusted input on one attached tab. With selector, "
+            "Insert text as trusted input on one tab (by target_id). With selector, "
             "the element is clicked/focused first; without, text goes to the "
             "currently focused element."
         ),
@@ -789,7 +873,7 @@ _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
     (
         "press_key",
         (
-            "Press one key on one attached tab: Enter, Tab, Escape, Backspace, "
+            "Press one key on one tab (by target_id): Enter, Tab, Escape, Backspace, "
             "Delete, arrows, Home/End, PageUp/PageDown, Space, or a single "
             "character. modifiers is a bitmask: Alt=1, Ctrl=2, Meta=4, Shift=8."
         ),
@@ -798,7 +882,7 @@ _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
     (
         "scroll_tab",
         (
-            "Wheel-scroll one attached tab by delta_x/delta_y at a selector, "
+            "Wheel-scroll one tab (by target_id) by delta_x/delta_y at a selector, "
             "an x/y point, or the viewport center by default."
         ),
         ToolAnnotations(read_only_hint=False, idempotent_hint=False),
@@ -878,7 +962,7 @@ _TOOL_CONTRACTS: tuple[tuple[str, str, ToolAnnotations], ...] = (
     (
         "send_tab_command",
         (
-            "Send a protocol command to one attached tab session. This debugging "
+            "Send a protocol command to one tab (by target_id) session. This debugging "
             "escape hatch can fully control the browser tab."
         ),
         ToolAnnotations(destructive_hint=False, idempotent_hint=False),
@@ -995,10 +1079,10 @@ class CDPBrowserSession:
         await self.stop()
         self.discovery = CDPDiscovery(chrome_origin)
 
-    async def connect(self) -> dict[str, Any]:
+    async def connect(self) -> ConnectResult:
         """Connect to the browser endpoint and start tab routing."""
         if self.client is not None:
-            return {"connected": True, "reused": True, "chromeOrigin": self.discovery.origin}
+            return ConnectResult(connected=True, reused=True, chrome_origin=self.discovery.origin)
         websocket_url = await self.discovery.browser_web_socket_url()
         client = CDPWebSocketClient(websocket_url)
         await client.connect()
@@ -1018,7 +1102,7 @@ class CDPBrowserSession:
         self.page = PageDriver(tabs)
         self.input = InputDriver(tabs)
         self.scenario = ScenarioDriver(tabs, self.page, self.input, self.observe)
-        return {"connected": True, "reused": False, "chromeOrigin": self.discovery.origin}
+        return ConnectResult(connected=True, reused=False, chrome_origin=self.discovery.origin)
 
     async def stop(self) -> None:
         """Stop routing and close the browser WebSocket."""
@@ -1057,6 +1141,17 @@ class CDPBrowserSession:
             raise CDPError("browser session is not started")
         return self.page
 
+    async def resolve_session(self, target_id: str) -> str:
+        """Resolve the one public identity (target_id) to a live session.
+
+        Tool surface speaks target_id only; attaching is server-side
+        bookkeeping the agent should not have to sequence by hand.
+        """
+        attached = await self.require_tabs().attach_tab(target_id)
+        if attached.session_id is None:
+            raise CDPError(f"attach did not return a session id for {target_id}")
+        return attached.session_id
+
     def require_input(self) -> InputDriver:
         """Return the active input driver."""
         if self.tabs is None or self.input is None:
@@ -1094,7 +1189,7 @@ def create_mcp_server(session: CDPBrowserSession) -> MCPServer:
     )
     tools = CDPBuddyTools(session)
 
-    for tool_name, description, annotations in _TOOL_CONTRACTS:
+    for tool_name, description, tool_annotations in _TOOL_CONTRACTS:
         handler = getattr(tools, tool_name)
 
         @functools.wraps(handler)
@@ -1108,7 +1203,7 @@ def create_mcp_server(session: CDPBrowserSession) -> MCPServer:
         server.tool(
             name=tool_name,
             description=description,
-            annotations=annotations,
+            annotations=tool_annotations,
         )(run_with_structured_errors)
     return server
 

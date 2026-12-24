@@ -18,6 +18,13 @@ from typing import Any
 
 from cells import json
 
+from cdp_buddy.cdp import CDPDiscovery, CDPWebSocketClient
+from cdp_buddy.core.cookies import CookieManager
+from cdp_buddy.core.dom_query import DomQueryEngine
+from cdp_buddy.core.page import PageDriver
+from cdp_buddy.core.tabs import TabManager
+from cdp_buddy.mcp.server import TabEventLog
+
 
 ProcessLike = Any
 DiscoveryFactory = Callable[[str], Any]
@@ -40,14 +47,6 @@ class _ExternalProcess:
 
     def wait(self, timeout: float | None = None) -> int:
         raise AssertionError("an externally launched Chrome is not owned by the smoke runner")
-
-
-from cdp_buddy.cdp import CDPDiscovery, CDPWebSocketClient
-from cdp_buddy.core.cookies import CookieManager
-from cdp_buddy.core.dom_query import DomQueryEngine
-from cdp_buddy.core.page import PageDriver
-from cdp_buddy.core.tabs import TabManager
-from cdp_buddy.mcp.server import TabEventLog
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -126,6 +125,7 @@ async def run_smoke(
     connected = False
     websocket_url: str | None = None
     client = None
+    tabs = None
     try:
         deadline = time.monotonic() + timeout
         last_error: Exception | None = None
@@ -222,15 +222,21 @@ async def run_smoke(
             },
         }
     finally:
-        if client is not None:
-            await client.close()
-        if not connect_only and process.poll() is None:
-            process.terminate()
+        try:
+            if tabs is not None:
+                await tabs.stop()
+        finally:
             try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
+                if client is not None:
+                    await client.close()
+            finally:
+                if not connect_only and process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=5)
 
 
 def _tab_result(result: Any, session_id: str) -> dict[str, Any]:

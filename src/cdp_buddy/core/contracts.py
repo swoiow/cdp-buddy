@@ -499,3 +499,28 @@ class ExtractListResult(ContractDTO):
     selector: str
     count: int
     items: tuple[dict[str, Any], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ChromeStopResult(ContractDTO):
+    """Result of stopping the owned Chrome process."""
+
+    stopped: bool
+    running: bool
+    return_code: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectResult(ContractDTO):
+    """Result of connecting to the browser endpoint."""
+
+    connected: bool
+    reused: bool
+    chrome_origin: str
+
+
+@dataclass(frozen=True, slots=True)
+class ExpressionWaitResult(ContractDTO):
+    """Truthy value observed by wait_for_expression."""
+
+    value: Any = None

@@ -7,14 +7,13 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any
 from urllib.parse import urljoin
 
 import httpx
 
 from cdp_buddy.cdp import CDPError
 from cdp_buddy.core.chrome_discovery import ChromeDiscovery
-from cdp_buddy.core.contracts import ChromeLaunchResult
+from cdp_buddy.core.contracts import ChromeLaunchResult, ChromeStopResult
 from cdp_buddy.tracing import traced
 
 
@@ -42,7 +41,8 @@ class ChromeLauncher:
         self,
         *,
         executable: str | None = None,
-        port: int | str | None = None,
+        port: int | None = None,
+        bind: str = "loopback",
         profile_dir: Path | str | None = None,
         headless: bool = False,
         connect: bool = False,
@@ -58,8 +58,8 @@ class ChromeLauncher:
         if not Path(chrome_path).is_file():
             raise ChromeLaunchError(f"Chrome executable does not exist: {chrome_path}")
 
-        host = self._select_bind_host(port)
-        selected_port = self._select_available_port(host, port if port is not None else None)
+        host = self._select_bind_host(bind)
+        selected_port = self._select_available_port(host, port)
         selected_profile = profile_dir or self._default_profile_dir()
         profile = Path(selected_profile)
         try:
@@ -114,14 +114,14 @@ class ChromeLauncher:
         )
 
     @traced
-    def stop(self) -> dict[str, Any]:
+    def stop(self) -> ChromeStopResult:
         """Terminate the owned Chrome process and clear launch state."""
         process = self.process
         if process is None:
-            return {"stopped": False, "running": False, "returnCode": None}
+            return ChromeStopResult(stopped=False, running=False, return_code=None)
         self.process = None
         if process.poll() is not None:
-            return {"stopped": False, "running": False, "returnCode": process.returncode}
+            return ChromeStopResult(stopped=False, running=False, return_code=process.returncode)
 
         process.terminate()
         try:
@@ -129,7 +129,7 @@ class ChromeLauncher:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=5)
-        return {"stopped": True, "running": False, "returnCode": process.returncode}
+        return ChromeStopResult(stopped=True, running=False, return_code=process.returncode)
 
     def _selected_chrome(self) -> str | None:
         return ChromeDiscovery(home=self.home).discover().selected
@@ -143,22 +143,17 @@ class ChromeLauncher:
             return self.project_dir / "cdp-buddy" / "cdp-buddy-profile"
 
     @staticmethod
-    def _select_bind_host(port: int | str | None) -> str:
-        """Resolve the Chrome debug bind address without weakening defaults.
+    def _select_bind_host(bind: str) -> str:
+        """Resolve the explicit bind enum; loopback is the safe default.
 
-        Loopback remains the safe default. Setting an explicit port requests a
-        non-loopback bind; empty-string port is the explicit consent form.
+        bind="all" (0.0.0.0) exposes CDP to the network and must only be
+        requested after explicit user approval.
         """
-        if isinstance(port, str):
-            if port.strip().lower() in {"", "all", "any", "0.0.0.0"}:
-                return "0.0.0.0"
-            if port.strip() == "127.0.0.1":
-                return "127.0.0.1"
-            raise ChromeLaunchError(
-                "invalid Chrome debugging bind: use a numeric port for loopback "
-                'or port="" for 0.0.0.0'
-            )
-        return "127.0.0.1"
+        if bind == "loopback":
+            return "127.0.0.1"
+        if bind == "all":
+            return "0.0.0.0"
+        raise ChromeLaunchError('bind must be "loopback" or "all"')
 
     @staticmethod
     def _select_available_port(host: str, requested: int | None) -> int:
